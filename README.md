@@ -19,6 +19,7 @@ Load test: `deploy/loadtest.sh ramp [--levels 16,128] [--label NAME]` and `deplo
 ```
 taskforge/core/      platform: engine, sandbox, agent, gateway, store, tools, kb, review, obs
 taskforge/taskgen/   the task-generation workflow and its agent roles
+web/                 the review queue as a React + TypeScript app over the JSON API
 tests/
 docs/
 ```
@@ -29,6 +30,7 @@ One process, no database:
 
 ```bash
 python -m taskforge.cli demo                                         # whole workflow, scripted models, fake sandbox
+python -m taskforge.cli demo --serve 58800                           # the same run, waiting for you at http://127.0.0.1:58800
 python -m taskforge.cli check-task tasks/handwritten/order-totals    # executed gates on a real task (needs Docker)
 python -m taskforge.cli pairs --strong JOB_DIR --weak JOB_DIR ...    # import stored Harbor runs and pair them
 ```
@@ -61,6 +63,26 @@ ssh -N -L 58800:127.0.0.1:58800 -L 53000:127.0.0.1:53000 -L 56686:127.0.0.1:5668
 | `taskforge/taskgen/` | The 28-step workflow, executed gates, shortcut attempts, agent roles, scripted demo world |
 | `taskforge/runtime.py` | Builds engine + services on memory or Postgres from `TASKFORGE_*` settings |
 | `deploy/` | Docker Compose file, `stack.sh`, Prometheus config, Grafana dashboard |
+
+## Web UI (React + TypeScript)
+
+A small typed client for the review queue in `web/`, next to the server-rendered console (D-045). Three views: runs, pending reviews grouped by review point (H1-H7), and one review with its decision form. It uses only these endpoints:
+
+| Endpoint | Used for |
+|---|---|
+| `GET /api/runs` | the runs table: status, steps per state, reviews waited on, money spent |
+| `GET /api/reviews` | the queue, and everything one review shows (`allowed`, `reason_codes`, `material`) |
+| `POST /api/reviews/{review_id}` | a decision with its reason code; the server checks it again and answers 409 if it refuses |
+
+The JSON shapes are written down in `web/src/types.ts`. Build it once (Node 20.19 or later); the api then serves it at `/ui`. Without `web/dist` there is no `/ui` and nothing else changes.
+
+```bash
+cd web && npm install && npm run build       # npm run typecheck: only tsc --noEmit
+cd .. && python -m taskforge.cli demo --serve 58800
+# open http://127.0.0.1:58800/ui/
+```
+
+`demo --serve` runs the scripted world on the memory backend (no database, no Docker, no paid model) and leaves every review to you; each decision lets the run go on to the next review point. While changing the app, `npm run dev` in `web/` serves it at http://localhost:5173/ui/ and passes `/api` calls to port 58800 (the `demo --serve` api, or the stack through the tunnel above).
 
 ## Development
 

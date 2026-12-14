@@ -2,7 +2,8 @@
 
 One-process tools (no database needed):
   demo         whole workflow with scripted models and an automatic reviewer
-  pairs        import stored Harbor jobs and count trajectories and strong/weak pairs
+  demo --serve the same scripted run served by the api on the memory backend; a person answers the reviews
+  pairs      import stored Harbor jobs and count trajectories and strong/weak pairs
   check-task   run the executed gates (oracle, initial, scripted hacks, leak) on one task directory
 
 The stack (settings come from TASKFORGE_* variables; `deploy/stack.sh env` prints them):
@@ -46,6 +47,8 @@ def _platform(service: str):
 def cmd_demo(args) -> int:
     if args.stack:
         return _demo_stack(args)
+    if args.serve:
+        return _demo_serve(args)
     from .taskgen.config import TaskgenConfig
     from .taskgen.demo import OrderTotalsKit, WorldConfig, run_world
     world = WorldConfig(**json.loads(args.world)) if args.world else WorldConfig()
@@ -96,6 +99,37 @@ def _demo_stack(args) -> int:
         time.sleep(0.5)
     print(json.dumps(http.get(f"/api/runs/{run_id}").json(), indent=1, default=str))
     return 1
+
+
+def _demo_serve(args) -> int:
+    """The scripted world on the memory backend, served by the api, for working on the console or web/ locally.
+    Nobody answers the reviews: they wait for a person. The in-memory engine only moves when called and is not
+    safe to use from two threads, so requests are handled one at a time and every POST runs it until idle."""
+    import asyncio
+    import uvicorn
+    from .api.app import create_app
+    from .runtime import Platform
+    from .taskgen.demo import WorldConfig, build_world
+    world = WorldConfig(**json.loads(args.world)) if args.world else WorldConfig()
+    with tempfile.TemporaryDirectory() as tmp:
+        engine, svc, _reviewer, _provider, jobs = build_world(Path(tmp), world)
+        run_id = engine.start_run("ingest", "batch", jobs, paid_approved=True, budget_usd=args.budget)
+        engine.run_until_idle()
+        app = create_app(Platform(engine, svc))
+        lock = asyncio.Lock()
+
+        @app.middleware("http")
+        async def one_request_at_a_time(request, call_next):
+            async with lock:
+                response = await call_next(request)
+                if request.method == "POST":
+                    engine.run_until_idle()
+                return response
+
+        base = f"http://127.0.0.1:{args.serve}"
+        print(f"{run_id} waits for its first review. Console {base}/  web UI {base}/ui/", file=sys.stderr, flush=True)
+        uvicorn.run(app, host="127.0.0.1", port=args.serve, log_level="warning")
+    return 0
 
 
 def cmd_pairs(args) -> int:
@@ -326,6 +360,7 @@ def main(argv=None) -> int:
     d.add_argument("--world", help="JSON object of WorldConfig fields")
     d.add_argument("--proposals", type=int, default=1, help="with --sandbox docker: proposals per pattern")
     d.add_argument("--stack", metavar="URL", help="drive a running stack through its api, e.g. http://127.0.0.1:58800")
+    d.add_argument("--serve", type=int, metavar="PORT", help="serve the run on the memory backend; reviews wait for you")
     d.add_argument("--budget", type=float, default=5.0)
     d.add_argument("--timeout", type=float, default=900.0)
     d.set_defaults(fn=cmd_demo)

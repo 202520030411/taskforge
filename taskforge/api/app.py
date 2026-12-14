@@ -2,6 +2,7 @@
 
 Pages for people: runs, one run, the review queue, one review with its decision form, any record with its
 lineage links, and review statistics. JSON under /api for scripts. /metrics for Prometheus.
+The React app in web/, once built, is served at /ui and uses only the JSON API.
 All rules about which decisions are allowed live in ReviewService, not here: a form can only offer what
 the service will accept, and the service checks again on submit.
 """
@@ -14,6 +15,7 @@ from typing import Any
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
@@ -21,6 +23,7 @@ from ..core.review import ReviewRecord
 from ..runtime import Platform
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"     # written by `npm run build` in web/
 STAGE_HELP = {
     "H1": "Check each bad pattern before any task is built from it. Untick a pattern to delete it.",
     "H2": "Is this proposal aimed at the pattern, and not a copy of a benchmark task?",
@@ -226,5 +229,9 @@ def create_app(platform: Platform) -> FastAPI:
         except ValueError as e:
             raise HTTPException(409, str(e)) from None
         return {"record_id": rec.id}
+
+    # ----------------------------------------------------------------- web ui
+    if WEB_DIST.is_dir():           # not built: no /ui, everything else works the same
+        app.mount("/ui", StaticFiles(directory=WEB_DIST, html=True), name="ui")
 
     return app

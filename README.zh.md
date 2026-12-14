@@ -64,6 +64,26 @@ ssh -N -L 58800:127.0.0.1:58800 -L 53000:127.0.0.1:53000 -L 56686:127.0.0.1:5668
 | `taskforge/runtime.py` | 按 `TASKFORGE_*` 配置，在内存或 Postgres 上搭好引擎和各项服务 |
 | `deploy/` | Docker Compose 文件、`stack.sh`、Prometheus 配置、Grafana 看板 |
 
+## 网页界面（React + TypeScript）
+
+`web/` 里是给 review 队列用的一个小网页客户端，和服务器渲染的 console 并存（D-045）。三个视图：run 列表；按 review 点（H1–H7）分组的待审队列；单个 review 和它的决定表单。只用到这三个接口：
+
+| 接口 | 用来做什么 |
+|---|---|
+| `GET /api/runs` | run 表格：状态、各状态的 step 数、在等的 review、花了多少钱 |
+| `GET /api/reviews` | 待审队列，以及一个 review 要显示的全部内容（`allowed`、`reason_codes`、`material`） |
+| `POST /api/reviews/{review_id}` | 提交决定和理由代码；服务器会再检查一遍，不接受就回 409 |
+
+JSON 的结构写在 `web/src/types.ts`。先构建一次（Node 20.19 或更新），之后 api 在 `/ui` 提供它；没有 `web/dist` 就没有 `/ui`，别的都不受影响。
+
+```bash
+cd web && npm install && npm run build       # npm run typecheck：只跑 tsc --noEmit
+cd .. && python -m taskforge.cli demo --serve 58800
+# 打开 http://127.0.0.1:58800/ui/
+```
+
+`demo --serve` 在内存后端上跑按剧本的演示环境（不用数据库、不用 Docker、不调付费模型），所有 review 都留给你来做；每做一个决定，run 就往下走到下一个 review 点。改网页时，在 `web/` 里跑 `npm run dev`，打开 http://localhost:5173/ui/，`/api` 请求会转到 58800 端口。
+
 ## 开发
 
 ```bash

@@ -294,7 +294,7 @@ Records are never edited. A repaired task is a new record whose `parents` contai
 
 ## 8. Agent runtime and tool registry
 
-**Agent runtime (`core/agent`).** One loop used by every role that acts in a sandbox (weak-model rollouts, Task Builder, the model-driven Hacker, the Repairer): ask the model for a tool call, execute it in the sandbox, append the result, repeat until the model calls `finish` or a budget runs out. Wall-clock time is the main budget; a step cap only guards against endless loops. A failed tool call becomes text the model can read, never an exception. Trajectories are stored in a format compatible with ATIF v1.8 (the format of the stored runs), so imported and new trajectories are read by the same code.
+**Agent runtime (`core/agent`).** One loop used by every role that works in a sandbox step by step (strong- and weak-model rollouts and the model-driven Hacker; the Task Builder and the Repairer each ask for one JSON reply per round instead, and the Task Builder's self-check runs as code, not as an agent): ask the model for a tool call, execute it in the sandbox, append the result, repeat until the model calls `finish` or a budget runs out. Wall-clock time is the main budget; a step cap only guards against endless loops. A failed tool call becomes text the model can read, never an exception. Trajectories are stored in a format compatible with ATIF v1.8 (the format of the stored runs), so imported and new trajectories are read by the same code.
 
 **Tool registry (`core/tools`).** A tool is a name, a description, a JSON schema for its arguments, a handler function and a scope saying which roles may use it. The registry renders the same definition as a tool spec for model calls and as an MCP server for outside clients.
 
@@ -342,7 +342,7 @@ Seven review points from the spec. H1 and H6 stop the whole batch; the others ho
 - Anything a person edits at H3 becomes a new task record and goes through every gate again with fresh rollouts (invariant 7).
 - Every decision needs a reason code from a fixed list and records the automatic decision next to the human one, so the disagreement rate per stage can be computed.
 
-Two interfaces over the same `reviews` table: the web console in `taskforge/api` (queue, one page per review with the decision form, a page per record showing what it was made from, and per-stage statistics), and the file-based flow the spec describes (`taskforge review export DIR`, fill in `decision` and `reason_code`, `taskforge resume --stage H1 --dir DIR`). With the Postgres backend a decision record, the review being marked decided and the signal that wakes the waiting step are one transaction **[P2]**.
+Three interfaces over the same `reviews` table: the web console in `taskforge/api` (queue, one page per review with the decision form, a page per record showing what it was made from, and per-stage statistics); a React + TypeScript client in `web/` over the JSON API (runs, queue, decision form; D-045); and the file-based flow the spec describes (`taskforge review export DIR`, fill in `decision` and `reason_code`, `taskforge resume --stage H1 --dir DIR`). With the Postgres backend a decision record, the review being marked decided and the signal that wakes the waiting step are one transaction **[P2]**.
 
 ---
 

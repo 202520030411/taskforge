@@ -1,0 +1,66 @@
+/* Same colours as the server-rendered console (taskforge/api/templates/base.html), light and dark. */
+:root {
+  --bg: #fbfaf7;
+  --panel: #fff;
+  --ink: #1d1c1a;
+  --muted: #6b6862;
+  --line: #e4e1da;
+  --accent: #1f5f8b;
+  --ok: #2c7a4b;
+  --bad: #b3372f;
+  --warn: #a56a00;
+  --code: #f3f1ec;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161513;
+    --panel: #1f1e1b;
+    --ink: #ece9e2;
+    --muted: #a09c93;
+    --line: #34322d;
+    --accent: #7db8de;
+    --ok: #6fc58f;
+    --bad: #ef8f86;
+    --warn: #e0b25a;
+    --code: #262521;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+h2 { font-size: 16px; margin: 28px 0 8px; }
+p.lead, .muted { color: var(--muted); }
+
+nav { display: flex; gap: 8px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+nav .brand { font-weight: 650; margin-right: 12px; }
+nav button.tab { background: none; border: none; color: var(--ink); }
+nav button.tab.active { color: var(--accent); text-decoration: underline; }
+
+table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.mono, pre { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; }
+td.mono { word-break: break-all; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin: 6px 0 14px;
+      max-height: 420px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; margin: 0 0 14px; }
+.panel.error { border-color: var(--bad); color: var(--bad); }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); }
+.badge.ACTIVE { color: var(--ok); border-color: var(--ok); }
+.badge.CANCELLED { color: var(--bad); border-color: var(--bad); }
+.badge.PAUSED_BUDGET { color: var(--warn); border-color: var(--warn); }
+
+fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 14px; padding: 10px 14px; }
+legend { color: var(--muted); font-size: 12px; text-transform: uppercase; padding: 0 6px; }
+label.opt { display: block; padding: 4px 0; }
+input, select, textarea, button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 6px 9px; }
+input:not([type]) { width: 100%; margin-bottom: 8px; }
+input.short { width: 80px; }
+textarea { display: block; width: 100%; min-height: 90px; margin-top: 8px; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+button { cursor: pointer; background: var(--accent); color: var(--panel); border-color: var(--accent); }
+button.plain { background: var(--panel); color: var(--ink); border-color: var(--line); }
+button:disabled { opacity: 0.5; cursor: default; }

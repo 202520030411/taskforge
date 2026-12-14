@@ -7,3 +7,5 @@ runs/
 *.secrets.env
 deploy/.env
 deploy/s3.json
+node_modules/
+web/dist/
