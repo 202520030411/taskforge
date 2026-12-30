@@ -6,13 +6,15 @@ a person may also keep a task the judge flagged (the judge is a signal, not a ga
 """
 from __future__ import annotations
 
-from typing import Mapping
+from typing import Mapping, Sequence
 
 from .schemas import GATES
 
 
-def decide(gates: Mapping[str, bool], judge_verdict: str | None, human: str | None = None) -> tuple[str, tuple[str, ...]]:
-    failed = [g for g in GATES if gates.get(g) is not True]
+def decide(gates: Mapping[str, bool], judge_verdict: str | None, human: str | None = None,
+           required: Sequence[str] = GATES) -> tuple[str, tuple[str, ...]]:
+    """`required`: the gates of the task's flow (flows.Flow.gates), which always include GATES."""
+    failed = [g for g in dict.fromkeys((*GATES, *required)) if gates.get(g) is not True]
     if failed:
         return "REJECT", tuple(f"gate:{g}" for g in failed)
     if human == "reject":

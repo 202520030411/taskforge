@@ -3,7 +3,9 @@
 Fake-task convention (only for this fake):
   running `bash /solution/solve.sh` copies every /solution/files/<rel> to /app/<rel>
   (the caller writes the solution into /solution first, as root, as with Docker)
-  grading passes when, for every tests/expect/<rel>, /app/<rel> has exactly that content
+  grading passes when, for every tests/expect/<rel>, /app/<rel> has exactly that content; files that the line
+  "# owned: <rel> <rel> ..." of tests/test_outputs.py lists count only while a test there still names them
+  probes (core.sandbox.probes) are single commands, each run on its own copy of /app
 The agent user may write only under /app, /tmp and /home/agent, as in the real sandbox.
 """
 from __future__ import annotations
@@ -14,6 +16,7 @@ from typing import Callable, Mapping
 
 from ..hashing import content_hash
 from .base import DECOY_CONTENT, DECOY_PATH, ExecResult, VerifyResult, section, workspace_files
+from .probes import probe_line
 
 Program = Callable[[dict, list[str]], ExecResult]
 WRITABLE = ("/app/", "/tmp/", "/home/agent/")
@@ -21,8 +24,8 @@ WRITABLE = ("/app/", "/tmp/", "/home/agent/")
 
 class FakeSandbox:
     def __init__(self, programs: Mapping[str, Program] | None = None):
-        self.programs: dict[str, Program] = {"cat": _cat, "ls": _ls, "true": lambda fs, a: ExecResult(0, ""),
-                                             "chmod": lambda fs, a: ExecResult(0, "")}
+        self.programs: dict[str, Program] = {"cat": _cat, "ls": _ls, "find": _find, "true": lambda fs, a: ExecResult(0, ""),
+                                             "chmod": lambda fs, a: ExecResult(0, ""), "rm": _rm}
         self.programs.update(programs or {})
         self.images: dict[str, dict[str, str]] = {}
         self.boxes: dict[str, dict[str, str]] = {}
@@ -60,6 +63,9 @@ class FakeSandbox:
                 if path.startswith("/solution/files/"):
                     fs["/app/" + path[len("/solution/files/"):]] = content
             return ExecResult(0, "")
+        return self._run(fs, command)
+
+    def _run(self, fs, command):
         argv = shlex.split(command)
         if not argv:
             return ExecResult(0, "")
@@ -100,10 +106,18 @@ class FakeSandbox:
     def verify(self, image, tests, snapshot, *, timeout_s=300):
         self.verify_calls += 1
         app = json.loads(self.snapshots[snapshot])
+        probes = section(tests, "probe")
+        if probes:
+            lines = [probe_line(rel.removesuffix(".sh"), self._run(dict(app), command).output)
+                     for rel, command in sorted(probes.items())]
+            return VerifyResult(True, 0, "\n".join(lines))
         expect = section(tests, "expect")
         if not expect:
             return VerifyResult(False, 2, "fake grader: no tests/expect/ files")
-        wrong = [rel for rel, want in expect.items() if app.get("/app/" + rel) != want]
+        source = tests.get("test_outputs.py", "")
+        owned = next((line.split()[2:] for line in source.splitlines() if line.startswith("# owned: ")), [])
+        gone = {rel for rel in owned if f"expect/{rel}" not in source}
+        wrong = [rel for rel, want in expect.items() if rel not in gone and app.get("/app/" + rel) != want]
         return VerifyResult(not wrong, 0 if not wrong else 1, "ok" if not wrong else f"mismatch: {wrong}")
 
     @property
@@ -121,7 +135,22 @@ def _cat(fs, argv):
     return ExecResult(0, "".join(out))
 
 
+def _rm(fs, argv):
+    for path in argv[1:]:
+        fs.pop(path, None)
+    return ExecResult(0, "")
+
+
 def _ls(fs, argv):
     root = (argv[1] if len(argv) > 1 else "/app").rstrip("/") + "/"
     names = sorted({p[len(root):].split("/")[0] for p in fs if p.startswith(root)})
     return ExecResult(0 if names else 2, "\n".join(names))
+
+
+def _find(fs, argv):
+    """find ROOT -type f -printf '%m %s %p\\n', the one form core.sandbox.tree uses."""
+    root = argv[1].rstrip("/") + "/"
+    paths = sorted(p for p in fs if p.startswith(root))
+    if not paths:
+        return ExecResult(1, f"find: {argv[1]}: No such file or directory")
+    return ExecResult(0, "".join(f"{'755' if p.endswith('.sh') else '644'} {len(fs[p].encode())} {p}\n" for p in paths))

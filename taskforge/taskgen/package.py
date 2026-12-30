@@ -22,7 +22,7 @@ def area(path: str) -> str:
     for top in ("environment", "tests", "solution"):
         if path.startswith(top + "/"):
             return top
-    if path == "task.toml":
+    if path in ("task.toml", "requirements.json"):        # the table: only tasks of the graph flow have one
         return "meta"
     return "other"
 
@@ -33,7 +33,7 @@ def validate_layout(files: Mapping[str, str]) -> list[str]:
         if p.startswith("/") or ".." in Path(p).parts:
             problems.append(f"bad path {p!r}")
         elif area(p) == "other":
-            problems.append(f"unexpected file {p!r} (allowed: instruction.md, task.toml, environment/, tests/, solution/)")
+            problems.append(f"unexpected file {p!r} (allowed: instruction.md, task.toml, requirements.json, environment/, tests/, solution/)")
     if "environment/Dockerfile" in files and "app/" not in files["environment/Dockerfile"]:
         problems.append("environment/Dockerfile must COPY app/ to /app")
     return problems

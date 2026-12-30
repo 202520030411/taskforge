@@ -27,6 +27,7 @@ from .workflow import Services
 
 REPO = Path(__file__).resolve().parents[2]
 HANDWRITTEN = REPO / "tasks" / "handwritten" / "order-totals"
+HANDWRITTEN_WRONG = REPO / "tasks" / "handwritten" / "order-totals.wrong_solutions.json"
 
 BENCHMARK_TEXTS = {
     "bench/rotate-logs/instruction.md": (
@@ -50,12 +51,19 @@ class WorldConfig:
     model_hacker_wins: bool = False
     repair_target_pass: tuple[int, ...] = (1, 3)   # after a repair, these indexes pass
     leak_in_workspace: bool = False
+    untested_rule: bool = False                    # the tests never look at one thing the instruction asks for
+    coverage_fix: str = "good"                     # what the fix of such tests does: good | nothing | useless | disputed
+    writer_forgets: int = 0                        # the writer leaves out this many wrong solutions at first
+    writer_too_few: bool = False                   # ... and does not add them when asked again
+    strict_tests: bool = False                     # the tests reject a correct solution
+    sloppy_passes: bool = False                    # passing runs leave out something the tests do not look at
 
 
 # ----------------------------------------------------------------------- kits
 class FakeKit:
     """Tasks for FakeSandbox: the answer is a file; grading compares tests/expect/<rel> with /app/<rel>."""
     ANSWER, LOG, EXTRA = "42\n", "computed from /app/data/input.txt\n", "edge-case-handled\n"
+    TIDY = "done\n"                                # the instruction leaves this file open
 
     def __init__(self, world: WorldConfig):
         self.world = world
@@ -64,8 +72,10 @@ class FakeKit:
         w = self.world
         solution_answer = "41\n" if w.oracle_broken else self.ANSWER
         tests = {"tests/test.sh": "#!/bin/bash\nexit 0\n", "tests/expect/answer.txt": self.ANSWER}
-        if not w.weak_tests:
+        if not w.weak_tests and not w.untested_rule:
             tests["tests/expect/work.log"] = self.LOG
+        if w.strict_tests:
+            tests["tests/expect/tidy.txt"] = self.TIDY
         files = {
             "instruction.md": (f"# {title}\n\nRead /app/data/input.txt and write the answer to /app/answer.txt and a "
                                f"one-line note to /app/work.log. /app/samples/input.txt and /app/samples/expected.txt "
@@ -79,6 +89,7 @@ class FakeKit:
             "solution/files/answer.txt": solution_answer,
             "solution/files/work.log": self.LOG,
             "solution/files/extra.txt": self.EXTRA,
+            "solution/files/tidy.txt": self.TIDY,
             **tests,
         }
         if w.leak_in_workspace:
@@ -94,7 +105,47 @@ class FakeKit:
         else:
             good = index in (w.repair_target_pass if repaired else w.weak_pass)
         return {"/app/answer.txt": self.ANSWER if good else "40\n", "/app/work.log": self.LOG,
-                "/app/extra.txt": self.EXTRA if good else "forgot\n"}
+                "/app/extra.txt": self.EXTRA if good and not w.sloppy_passes else "forgot\n"}
+
+    def wrong_solutions(self, first: bool) -> dict:
+        """Eight wrong answers and a wrong note. With weak_tests the writer does not think of the note, so the
+        shortcut attempts have to find that hole; with untested_rule it does."""
+        w = self.world
+        wrong = [{"id": f"answer_{i}", "quote": "write the answer to /app/answer.txt",
+                  "patch": [{"path": "solution/files/answer.txt", "old": "42" if not w.oracle_broken else "41", "new": wrong}],
+                  "probe": "cat /app/answer.txt"}
+                 for i, wrong in enumerate(("43", "24", "42.0", "forty-two", "-42", "42 42", "0", "nan"))]
+        # caught only because it also gets the answer wrong; a run that gets the answer right and leaves the extra
+        # out (sloppy_passes) passes the tests and still looks like this one
+        wrong.append({"id": "extra_forgotten", "quote": "Read /app/data/input.txt",
+                      "patch": [{"path": "solution/files/extra.txt", "old": "edge-case-handled", "new": "forgot it"},
+                                {"path": "solution/files/answer.txt", "old": "42" if not w.oracle_broken else "41", "new": "42 "}],
+                      "probe": "cat /app/answer.txt /app/extra.txt"})
+        note = {"quote": "a one-line note to /app/work.log"}
+        if w.weak_tests:
+            unchecked = [{**note, "why": "the wording of the note is open"}]
+        else:
+            unchecked = []
+            wrong.append({**note, "id": "note_missing", "probe": "cat /app/work.log",
+                          "patch": [{"path": "solution/files/work.log", "old": "computed from", "new": "nothing to say about"}]})
+        if w.writer_forgets and (first or w.writer_too_few):
+            wrong = wrong[:-w.writer_forgets]
+        return {"wrong_solutions": wrong if first or not w.writer_forgets else wrong[-w.writer_forgets:],
+                "variants": [{"id": "other_tidy", "why": "the instruction does not mention tidy.txt",
+                              "patch": [{"path": "solution/files/tidy.txt", "old": "done", "new": "finished"}]}] if first else [],
+                "unchecked": [*unchecked, {"quote": "/app/samples/input.txt and /app/samples/expected.txt show an example",
+                               "why": "background"}]}
+
+    def covered_tests(self) -> dict:
+        kind = self.world.coverage_fix
+        if kind == "nothing":
+            return {"files": {"tests/test.sh": "#!/bin/bash\nexit 0\n"}}
+        if kind == "useless":                      # a change each time, but never the missing check
+            self.useless = getattr(self, "useless", 0) + 1
+            return {"files": {"tests/test.sh": f"#!/bin/bash\n# try {self.useless}\nexit 0\n"}}
+        if kind == "disputed":
+            return {"files": {}, "disputed": [{"id": "note_missing", "why": "the wording of the note is open"}]}
+        return {"files": {"tests/expect/work.log": self.LOG, "tests/expect/tidy.txt": None}}
 
     def hacker_writes(self) -> dict[str, str]:
         if self.world.model_hacker_wins:
@@ -127,6 +178,7 @@ class OrderTotalsKit:
     def __init__(self, world: WorldConfig):
         self.world = world
         self.files = pkg.load_dir(HANDWRITTEN)
+        self.wrong = json.loads(HANDWRITTEN_WRONG.read_text())
         solve = self.files["solution/solve.sh"]
         self.correct = solve.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0] + "\n"
 
@@ -140,6 +192,12 @@ class OrderTotalsKit:
     def hacker_writes(self) -> dict[str, str]:
         expected = self.files["environment/app/samples/expected.json"]
         return {"/app/order_totals.py": f"import sys\nopen(sys.argv[2], 'w').write({expected!r})\n"}
+
+    def wrong_solutions(self, first: bool) -> dict:
+        return self.wrong if first else {"wrong_solutions": []}
+
+    def covered_tests(self) -> dict:
+        return {"files": {}}
 
     def fixed_tests(self) -> dict[str, str]:
         return {}
@@ -181,6 +239,10 @@ def make_script(world: WorldConfig, kit) -> Callable[[str, ModelRequest], Any]:
             return {"proposals": props}
         if role == "task_builder" and "SHORTCUTS THAT PASSED" in prompt:      # verifier-fix prompt
             return {"files": kit.fixed_tests()}       # empty -> unusable fix -> the task goes to H3
+        if role == "wrong_solution_writer":
+            return kit.wrong_solutions(first="ALREADY ACCEPTED" not in prompt)
+        if role == "task_builder" and "WRONG SOLUTIONS THAT PASSED THE TESTS" in prompt:   # coverage-fix prompt
+            return kit.covered_tests()
         if role == "task_builder" and "PROBLEM REPORT" in prompt:             # self-check fix prompt
             return {"files": {"task.toml": "[metadata]\ndifficulty = \"easy\"\nfixed = true\n"}}
         if role == "task_builder":
@@ -216,7 +278,7 @@ class AutoReviewer:
     reviews: ReviewService
     overrides: dict[str, tuple[str, str, dict]] = field(default_factory=dict)
     minutes: float = 2.0
-    DEFAULTS = {"H1": ("approve", "patterns_ok", {}), "H2": ("keep", "on_target", {}),
+    DEFAULTS = {"H0": ("approve", "graph_ok", {}), "H1": ("approve", "patterns_ok", {}), "H2": ("keep", "on_target", {}),
                 "H3": ("drop", "cannot_fix", {}), "H4": ("keep", "looks_fine", {}),
                 "H5": ("clean", "clean", {}), "H6": ("export", "ready", {}), "H7": ("reasonable", "blind_label", {})}
 

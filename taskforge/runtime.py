@@ -10,7 +10,7 @@ import os
 import socket
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from .core.engine import InMemoryEngine
 from .core.gateway import Gateway, MemoryGatewayState, Provider
@@ -19,6 +19,7 @@ from .core.review import PgReviewService, ReviewService
 from .core.sandbox import Sandbox
 from .core.store import FsBlobStore, MemoryBlobStore, MemoryStore, S3BlobStore
 from .taskgen.config import TaskgenConfig
+from .taskgen.flows import AcceptRule
 from .taskgen.contamination import BenchmarkIndex
 from .taskgen.policy import POLICY
 from .taskgen.workflow import WORKFLOW, Services
@@ -43,12 +44,12 @@ def _default_gateway(providers, store, **kw) -> Gateway:
 
 def build_memory(*, providers: Mapping[str, Provider], sandbox: Sandbox, benchmark: BenchmarkIndex,
                  config: TaskgenConfig | None = None, gateway_factory: GatewayFactory = _default_gateway,
-                 **gateway_kw) -> Platform:
+                 fetcher: Any = None, **gateway_kw) -> Platform:
     store, kb = MemoryStore(), MemoryKB()
     gateway = gateway_factory(providers, store, state=MemoryGatewayState(), **gateway_kw)
     reviews = ReviewService(POLICY, store)
     svc = Services(store=store, gateway=gateway, sandbox=sandbox, reviews=reviews, benchmark=benchmark,
-                   config=config or TaskgenConfig(), kb=kb)
+                   config=config or TaskgenConfig(), kb=kb, fetcher=fetcher)
     engine = InMemoryEngine(WORKFLOW, svc)
     gateway.bind_budget(engine)
     reviews.bind_signal(engine.signal)
@@ -58,7 +59,7 @@ def build_memory(*, providers: Mapping[str, Provider], sandbox: Sandbox, benchma
 
 def build_pg(db, *, providers: Mapping[str, Provider], sandbox: Sandbox, benchmark: BenchmarkIndex,
              blobs=None, config: TaskgenConfig | None = None, gateway_factory: GatewayFactory = _default_gateway,
-             lease_ttl_s: float = 60.0, worker_id: str | None = None, **gateway_kw) -> Platform:
+             lease_ttl_s: float = 60.0, worker_id: str | None = None, fetcher: Any = None, **gateway_kw) -> Platform:
     from .core.engine.postgres import PgEngine
     from .core.gateway import PgGatewayState
     from .core.store.postgres import PgStore
@@ -67,7 +68,7 @@ def build_pg(db, *, providers: Mapping[str, Provider], sandbox: Sandbox, benchma
     gateway = gateway_factory(providers, store, state=PgGatewayState(db), owner=worker_id, **gateway_kw)
     reviews = PgReviewService(POLICY, store, db)
     svc = Services(store=store, gateway=gateway, sandbox=sandbox, reviews=reviews, benchmark=benchmark,
-                   config=config or TaskgenConfig(), kb=PgKB(db))
+                   config=config or TaskgenConfig(), kb=PgKB(db), fetcher=fetcher)
     engine = PgEngine(WORKFLOW, svc, db, lease_ttl_s=lease_ttl_s, worker_id=worker_id)
     gateway.bind_budget(engine)
     reviews.bind_signal(engine.signal)
@@ -89,7 +90,11 @@ class Settings:
     lease_ttl_s: float = 60.0
     pool_size: int = 24
     caps: dict = field(default_factory=dict)          # dollars per run per provider, e.g. {"anthropic": 30}
+    # Harbor's download folders, separated by ":"; no task may come close to any item in them
     benchmark_dir: str = "/root/.cache/harbor/tasks/packages/terminal-bench"
+    accept: str = ""                      # which solve rate is wanted: see accept_rule(); "" = the flow's own rule
+    config: dict = field(default_factory=dict)        # TaskgenConfig fields to change, e.g. {"move_rounds": 0}
+    models: str = "open"                  # pilot profile: who writes and checks tasks, "open" or "claude" (config.MODEL_SETS)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -102,7 +107,39 @@ class Settings:
                    lease_ttl_s=float(e.get("TASKFORGE_LEASE_TTL", "60")),
                    pool_size=int(e.get("TASKFORGE_DB_POOL", "24")),
                    caps={k: float(v) for k, _, v in (p.partition("=") for p in e.get("TASKFORGE_CAPS", "").split(",") if p)},
-                   benchmark_dir=e.get("TASKFORGE_BENCHMARK_DIR", cls.benchmark_dir))
+                   benchmark_dir=e.get("TASKFORGE_BENCHMARK_DIR", cls.benchmark_dir), accept=e.get("TASKFORGE_ACCEPT", ""),
+                   config=json.loads(e.get("TASKFORGE_CONFIG") or "{}"), models=e.get("TASKFORGE_MODELS", "open"))
+
+
+def accept_rule(text: str) -> AcceptRule | None:
+    """"train:weak_solver:1"        1 to n-1 of the weak model's n runs pass (a task to train it on)
+    "eval:frontier_solver:0.5"   the frontier model passes at most half of its runs (a task for an evaluation)"""
+    if not text:
+        return None
+    use, _, rest = text.partition(":")
+    model, _, number = rest.partition(":")
+    if use not in ("train", "eval") or model not in ("weak_solver", "mid_solver", "frontier_solver"):
+        raise SystemExit(f"TASKFORGE_ACCEPT={text!r}: use train:<solver>:<runs> or eval:<solver>:<share>")
+    if use == "train":
+        return AcceptRule("train", model, low=int(number or 1))
+    return AcceptRule("eval", model, max_rate=float(number or 0.5))
+
+
+def with_changes(config: TaskgenConfig, settings: Settings) -> TaskgenConfig:
+    """`config` with the changes of TASKFORGE_ACCEPT and TASKFORGE_CONFIG, checked like a new one."""
+    unknown = sorted(set(settings.config) - set(TaskgenConfig.model_fields))
+    if unknown:
+        raise SystemExit(f"TASKFORGE_CONFIG: there is no setting {unknown}")
+    now = config.model_dump()
+    changes = {k: {**now[k], **v} if isinstance(now[k], dict) else v for k, v in settings.config.items()}    # {"models": {one role: ...}}
+    return TaskgenConfig.model_validate({**now, **changes, "accept": accept_rule(settings.accept)})
+
+
+def model_set(name: str) -> TaskgenConfig:
+    from .taskgen.config import MODEL_SETS
+    if name not in MODEL_SETS:
+        raise SystemExit(f"TASKFORGE_MODELS={name!r}: known are {sorted(MODEL_SETS)}")
+    return MODEL_SETS[name]
 
 
 def make_blobs(settings: Settings):
@@ -136,37 +173,45 @@ def make_database(settings: Settings):
     return Database(settings.pg_dsn, schema=settings.pg_schema, max_size=settings.pool_size)
 
 
-def real_providers(env: Mapping[str, str] | None = None) -> dict[str, Provider]:
+def real_providers(models: Iterable[str], env: Mapping[str, str] | None = None) -> dict[str, Provider]:
+    """Only the providers that `models` need: a run without a Claude model cannot spend anything at Anthropic."""
     from .core.gateway.anthropic import AnthropicProvider
     from .core.gateway.openrouter import OpenRouterProvider
-    from .taskgen.config import BEDROCK, HOST_PRICES
+    from .taskgen.config import BEDROCK, HOST_PRICES, ROUTES
     e = os.environ if env is None else env
-    missing = [k for k in ("ANTHROPIC_API_KEY", "OPENROUTER_API_KEY") if not e.get(k)]
+    needed = {m.split("/", 1)[0] for m in models}
+    missing = [k for k in ("ANTHROPIC_API_KEY", "OPENROUTER_API_KEY") if k.split("_")[0].lower() in needed and not e.get(k)]
     if missing:
         raise SystemExit(f"missing {missing}: the pilot profile calls paid models")
     host = e.get("TASKFORGE_QWEN_HOST", BEDROCK)
     if host not in HOST_PRICES:
         raise SystemExit(f"unknown Qwen host {host!r}; known: {sorted(HOST_PRICES)}")
     price_in, price_out = HOST_PRICES[host]
-    return {"anthropic": AnthropicProvider(e["ANTHROPIC_API_KEY"]),
-            "openrouter": OpenRouterProvider(e["OPENROUTER_API_KEY"], host=host, price_in=price_in, price_out=price_out)}
+    make = {"anthropic": lambda: AnthropicProvider(e["ANTHROPIC_API_KEY"]),
+            "openrouter": lambda: OpenRouterProvider(e["OPENROUTER_API_KEY"], host=host, price_in=price_in, price_out=price_out,
+                                                     routes=ROUTES)}
+    return {name: make[name]() for name in sorted(needed)}
 
 
 def build_from_settings(settings: Settings, *, service: str = "taskforge") -> Platform:
     """The platform every process of the stack shares.
       demo   scripted models, no paid calls
-      pilot  Claude Opus 5.5 + Qwen3-Coder on SiliconFlow; paid steps still need a run with paid approval"""
+      pilot  paid models: the set named by TASKFORGE_MODELS, and Qwen3-Coder as the weak model; paid steps still need
+             a run with paid approval"""
     from .core import obs
     from .taskgen import demo
     obs.tracing.configure(service, settings.otlp)
     if settings.profile == "pilot":
         from .core.gateway import RateLimit
-        from .taskgen.config import PILOT
+        from .taskgen.sources import WebFetcher
         if not settings.caps:
             raise SystemExit("the pilot profile needs TASKFORGE_CAPS, e.g. anthropic=30,openrouter=15")
-        return build_pg(make_database(settings), providers=real_providers(), sandbox=make_sandbox(settings),
-                        benchmark=BenchmarkIndex.from_dir(Path(settings.benchmark_dir), "*/*/instruction.md"),
-                        blobs=make_blobs(settings), config=PILOT, lease_ttl_s=settings.lease_ttl_s,
+        config = with_changes(model_set(settings.models), settings)
+        return build_pg(make_database(settings), providers=real_providers(config.models.values()), sandbox=make_sandbox(settings),
+                        benchmark=BenchmarkIndex.from_dirs([Path(d) for d in settings.benchmark_dir.split(":") if d],
+                                                           "*/*/instruction.md"),
+                        blobs=make_blobs(settings), config=config,
+                        lease_ttl_s=settings.lease_ttl_s, fetcher=WebFetcher(),
                         provider_caps=settings.caps,
                         rate_limits={"anthropic": RateLimit(capacity=10, refill_per_s=1.0),
                                      "openrouter": RateLimit(capacity=20, refill_per_s=3.0)})
@@ -184,6 +229,14 @@ def build_from_settings(settings: Settings, *, service: str = "taskforge") -> Pl
                         lease_ttl_s=settings.lease_ttl_s)
     if settings.profile != "demo":
         raise SystemExit(f"unknown profile {settings.profile!r}; use demo, pilot or loadtest")
+    if settings.world.get("flow") == "graph":
+        from .taskgen import demo_graph
+        world = demo_graph.GraphWorld.of({k: v for k, v in settings.world.items() if k != "flow"})
+        provider = demo.FakeProvider(demo_graph.make_script(world), cost_per_call=0.01)
+        return build_pg(make_database(settings), providers={"anthropic": provider, "openrouter": provider},
+                        sandbox=make_sandbox(settings), benchmark=BenchmarkIndex(demo.BENCHMARK_TEXTS),
+                        blobs=make_blobs(settings), gateway_factory=demo.tagging_gateway, lease_ttl_s=settings.lease_ttl_s,
+                        fetcher=demo_graph.fetcher(), config=TaskgenConfig(accept=accept_rule(settings.accept)))
     world = demo.WorldConfig(**{k: tuple(v) if isinstance(v, list) else v for k, v in settings.world.items()})
     sandbox = make_sandbox(settings)
     kit = demo.FakeKit(world) if settings.sandbox == "fake" else demo.OrderTotalsKit(world)

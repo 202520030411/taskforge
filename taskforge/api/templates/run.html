@@ -44,6 +44,7 @@
     <div>Cost per accepted task: {{ export.measures.cost_per_accepted_usd|money }}</div>
     <div>Human minutes per accepted task: {{ export.measures.human_minutes_per_accepted }}</div>
     <div>Rejected after passing the oracle: {{ export.measures.extra_rejections_beyond_oracle.rejected_later }} of {{ export.measures.extra_rejections_beyond_oracle.n_oracle_passed }}</div>
+    {% if export.measures.passing_runs %}<div>Passing weak runs that break a stated rule: {{ export.measures.passing_runs.break_a_rule }} of {{ export.measures.passing_runs.probed }}</div>{% endif %}
     <div>Requests paid twice: {{ export.measures.double_charges }}</div></div>
 </div>
 {% endif %}

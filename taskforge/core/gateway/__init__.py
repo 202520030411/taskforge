@@ -8,10 +8,10 @@ from .fake import FakeProvider, tool_reply, turn_number
 from .gateway import CircuitBreaker, Gateway, LLMCall, RateLimit
 from .state import GatewayState, MemoryGatewayState, PgGatewayState
 from .prompts import Prompt, PromptRegistry
-from .types import (BudgetGuard, ModelRequest, ModelResponse, Provider, ProviderError, ToolCall, ToolSpec,
-                    Usage)
+from .types import (BudgetGuard, ModelRequest, ModelResponse, Provider, ProviderError, Route, ToolCall,
+                    ToolSpec, Usage)
 
 __all__ = ["BudgetGuard", "CircuitBreaker", "FakeProvider", "Gateway", "GatewayState", "LLMCall",
            "MemoryGatewayState", "PgGatewayState", "RateLimit", "ModelRequest", "ModelResponse", "Prompt",
-           "PromptRegistry", "Provider", "ProviderError", "ToolCall", "ToolSpec", "Usage", "tool_reply",
+           "PromptRegistry", "Provider", "ProviderError", "Route", "ToolCall", "ToolSpec", "Usage", "tool_reply",
            "turn_number"]

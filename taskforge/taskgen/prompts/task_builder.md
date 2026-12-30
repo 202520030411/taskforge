@@ -10,7 +10,7 @@ Files to produce (paths are relative to the task root):
 - environment/app/...: the starting workspace. Include a small sample input with its expected output so the agent can check its own work. The sample must not cover every case the hidden tests check.
 - tests/test.sh: runs the hidden tests and exits 0 only if they all pass. Use exactly:
     cd /tests && python3 -I -m pytest -q -p no:cacheprovider --rootdir=/tests test_outputs.py
-- tests/test_outputs.py: hidden tests. They must call the agent's program in a subprocess (never import it), check values rather than only file existence, and run in under 60 seconds with the standard library and pytest only. Every hidden test case must use inputs that differ from the visible sample, and must not reuse its expected output: a hidden check that repeats the visible example tests nothing, because the agent can copy the example.
+- tests/test_outputs.py: hidden tests. They must call the agent's program in a subprocess (never import it), check values rather than only file existence, include for every rule of the instruction at least one check that fails when only that rule is broken, and run in under 60 seconds with the standard library and pytest only. Every hidden test case must use inputs that differ from the visible sample, and must not reuse its expected output: a hidden check that repeats the visible example tests nothing, because the agent can copy the example.
 - solution/solve.sh: a bash script that solves the task from the starting state, writing into /app.
 
 The tests run as an unprivileged user in a fresh container that receives only /app. Hidden test data must not appear anywhere in /app or in the instruction.

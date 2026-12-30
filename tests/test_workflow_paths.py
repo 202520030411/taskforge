@@ -88,7 +88,7 @@ def test_human_edit_at_h3_is_a_new_task_that_reruns_every_gate(world):
     human = [d for d in w.svc.store.all(DifficultyRecord) if d.by == "human"]
     assert human and human[0].area == "instruction"
     child = human[0].child_task
-    assert {g.gate for g in w.svc.store.find(GateResult, task_id=child)} >= {"oracle", "initial", "hack", "leak"}
+    assert {g.gate for g in w.svc.store.find(GateResult, task_id=child)} >= {"oracle", "initial", "coverage", "hack", "leak"}
 
 
 def test_leak_in_workspace_is_rejected_by_the_hard_rule(world):

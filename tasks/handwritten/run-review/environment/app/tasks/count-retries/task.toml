@@ -1,0 +1,6 @@
+[metadata]
+name = "count-retries"
+author = "evaluation team"
+
+[verifier]
+timeout_sec = 600

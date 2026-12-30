@@ -12,7 +12,19 @@
 </div>
 
 <form method="post" action="/reviews/{{ item.review_id }}">
-{% if item.stage == 'H1' %}
+{% if item.stage == 'H0' %}
+  <h2>{{ item.material.domain }}: {{ item.material.arrows|length }} arrows, {{ item.material.paths }} paths</h2>
+  {% if not item.material.quotes_checked %}<p class="muted">This graph came from a file. The pipeline has not looked the quotes up in their documents.</p>{% endif %}
+  {% for a in item.material.arrows %}
+  <div class="panel">
+    <label class="opt"><input type="checkbox" name="keep" value="{{ a.id }}" checked> <b>{{ a.id }}</b> {{ a.action }} <span class="muted">({{ a.level }})</span></label>
+    <div>{{ a['from']|join(' + ') }} &rarr; {{ a.to }}</div>
+    <div><span class="muted">usual mistake{% if a.mistake_from == 'inferred' %} (inferred, not in a document){% endif %}</span> {{ a.usual_mistake }}</div>
+    <div><span class="muted">looks like</span> {{ a.looks_like }}</div>
+    <details><summary class="muted">{{ a.quotes|length }} quote(s)</summary><ul>{% for q in a.quotes %}<li>{{ q }}</li>{% endfor %}</ul></details>
+  </div>
+  {% endfor %}
+{% elif item.stage == 'H1' %}
   <h2>Bad patterns</h2>
   {% for p in item.material.patterns %}
   <div class="panel">
@@ -26,7 +38,7 @@
   {% endfor %}
 {% else %}
   <h2>What to look at</h2>
-  {% for key, value in item.material.items() %}
+  {% for key, value in item.material.items() if key != 'requirements_json' %}
     <div class="muted">{{ key|replace('_', ' ') }}</div>
     <pre>{{ value|pretty }}</pre>
   {% endfor %}
@@ -40,6 +52,10 @@
   <fieldset><legend>Edit (one file, in the area you chose above)</legend>
     <input name="edit_path" placeholder="path, e.g. instruction.md or tests/test_outputs.py" style="width:100%; margin-bottom:8px">
     <textarea name="edit_content" placeholder="full new content of that file"></textarea>
+    {% if item.material.requirements_json %}
+    <details><summary>Requirements table (change it only if the task asks for something else now)</summary>
+      <textarea name="edit_table">{{ item.material.requirements_json }}</textarea></details>
+    {% endif %}
     <div class="muted">The edited task becomes a new task and goes through every gate again.</div>
   </fieldset>
   {% endif %}

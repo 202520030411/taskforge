@@ -4,7 +4,10 @@ One-process tools (no database needed):
   demo         whole workflow with scripted models and an automatic reviewer
   demo --serve the same scripted run served by the api on the memory backend; a person answers the reviews
   pairs      import stored Harbor jobs and count trajectories and strong/weak pairs
-  check-task   run the executed gates (oracle, initial, scripted hacks, leak) on one task directory
+  check-task   run the executed gates (oracle, initial, scripted hacks, leak) on one task directory; with
+               --wrong-solutions FILE also the coverage gate, on a list that already exists (no model is called)
+  exam         ask the checks about tasks whose defects are known: what do they miss, what do they wrongly report?
+               (free; the model judges with --judges --cap USD)
 
 The stack (settings come from TASKFORGE_* variables; `deploy/stack.sh env` prints them):
   db init      create the tables
@@ -12,6 +15,9 @@ The stack (settings come from TASKFORGE_* variables; `deploy/stack.sh env` print
   sandboxd     the sandbox service (the only process that controls Docker)
   api          review console, control API and /metrics
   run start    start a run            run status   show a run
+               --strong/--weak JOBS: tasks from a weak model's failures; --graph FILE, --sources DIR or
+               --reviewed-graph ID: tasks from a graph of real work
+  deliver      write the accepted tasks of a run, their records and the quality card to a folder
   review export / review import       the file-based review flow
   resume       import the filled-in review files of one stage (the spec's `resume --stage`)
   demo --stack drive a scripted run through a running stack, answering reviews over HTTP
@@ -51,14 +57,23 @@ def cmd_demo(args) -> int:
         return _demo_serve(args)
     from .taskgen.config import TaskgenConfig
     from .taskgen.demo import OrderTotalsKit, WorldConfig, run_world
+    if args.flow == "graph":
+        from .taskgen.demo_graph import GraphWorld as WorldConfig, run_graph_world as run_world   # noqa: F811
     world = WorldConfig(**json.loads(args.world)) if args.world else WorldConfig()
     kw = {}
-    if args.sandbox == "docker":
+    if args.sandbox == "docker" and args.flow == "graph":               # the hand-written task tasks/handwritten/run-review
+        from .taskgen.demo_run_review import run_review
+        run_world, kw = (lambda tmp, world, **k: run_review(tmp, **k)), {"sandbox": _sandbox("docker")}
+    elif args.sandbox == "docker":
         world = WorldConfig(**{**world.__dict__, "proposals": min(world.proposals, args.proposals)})
         kw = {"sandbox": _sandbox("docker"), "kit": OrderTotalsKit(world), "config": TaskgenConfig(h4_sample_rate=0.0)}
     started = time.monotonic()
     with tempfile.TemporaryDirectory() as tmp:
         w = run_world(Path(tmp), world, **kw)
+    if args.deliver:
+        from .runtime import Platform
+        from .taskgen import delivery
+        delivery.write(delivery.of_run(Platform(w.engine, w.svc), w.run_id), Path(args.deliver))
     summary = w.engine.summary(w.run_id)
     steps = w.engine.all_steps(w.run_id)
     failed = [{"step": s.step, "key": s.key, "error": (s.error or "").strip().splitlines()[-1:]}
@@ -73,7 +88,7 @@ def cmd_demo(args) -> int:
     return 0 if summary["finished"] and not failed else 1
 
 
-DEFAULT_ANSWERS = {"H1": ("approve", "patterns_ok"), "H2": ("keep", "on_target"), "H3": ("drop", "cannot_fix"),
+DEFAULT_ANSWERS = {"H0": ("approve", "graph_ok"), "H1": ("approve", "patterns_ok"), "H2": ("keep", "on_target"), "H3": ("drop", "cannot_fix"),
                    "H4": ("keep", "looks_fine"), "H5": ("clean", "clean"), "H6": ("export", "ready")}
 
 
@@ -82,7 +97,8 @@ def _demo_stack(args) -> int:
     import httpx
     http = httpx.Client(base_url=args.stack, timeout=30)
     started = time.monotonic()
-    run_id = http.post("/api/runs", json={"demo_jobs": True, "paid_approved": True, "budget_usd": args.budget}).json()["run_id"]
+    begin = {"demo_graph": True} if args.flow == "graph" else {"demo_jobs": True}
+    run_id = http.post("/api/runs", json={**begin, "paid_approved": True, "budget_usd": args.budget}).json()["run_id"]
     print(f"run {run_id} started", file=sys.stderr)
     answered = 0
     while time.monotonic() - started < args.timeout:
@@ -110,10 +126,13 @@ def _demo_serve(args) -> int:
     from .api.app import create_app
     from .runtime import Platform
     from .taskgen.demo import WorldConfig, build_world
+    if args.flow == "graph":
+        from .taskgen.demo_graph import GraphWorld as WorldConfig, build_graph_world as build_world   # noqa: F811
     world = WorldConfig(**json.loads(args.world)) if args.world else WorldConfig()
     with tempfile.TemporaryDirectory() as tmp:
         engine, svc, _reviewer, _provider, jobs = build_world(Path(tmp), world)
-        run_id = engine.start_run("ingest", "batch", jobs, paid_approved=True, budget_usd=args.budget)
+        first, begin = jobs if args.flow == "graph" else ("ingest", jobs)
+        run_id = engine.start_run(first, "batch", begin, paid_approved=True, budget_usd=args.budget)
         engine.run_until_idle()
         app = create_app(Platform(engine, svc))
         lock = asyncio.Lock()
@@ -159,15 +178,73 @@ def cmd_check_task(args) -> int:
     oracle, initial = gate_oracle(sb, files), gate_initial(sb, files)
     hacks = run_scripted_hacks(sb, files)
     leak = gate_leak(files)
+    cover, found = None, {}
+    if args.wrong_solutions:
+        from .taskgen.config import TaskgenConfig
+        from .taskgen.coverage import run_gate
+        cover, found = run_gate(sb, files, json.loads(Path(args.wrong_solutions).read_text()),
+                                min_wrong=TaskgenConfig().coverage_min_wrong, workers=args.workers)
     lat = sorted(getattr(sb, "start_latencies", []))
     out = {"oracle": oracle.passed, "oracle_reasons": oracle.reasons, "initial": initial.passed,
            "hacks": hacks, "hack_gate": not any(v["passed"] for v in hacks.values()),
+           "coverage": {"passed": cover.passed, "reasons": cover.reasons, **cover.details, **found} if cover else "not run",
            "leak": leak.passed, "leak_reasons": leak.reasons, "leak_details": leak.details,
            "sandboxes": {"created": sb.created, "destroyed": sb.destroyed},
            "start_latency_s": {"n": len(lat), "median": round(lat[len(lat) // 2], 2), "max": round(lat[-1], 2)} if lat else None,
            "wall_s": round(time.monotonic() - started, 1)}
     print(json.dumps(out, indent=1, default=str))
-    return 0 if out["oracle"] and out["initial"] and out["hack_gate"] and out["leak"] else 1
+    return 0 if out["oracle"] and out["initial"] and out["hack_gate"] and out["leak"] and (not cover or cover.passed) else 1
+
+
+def cmd_exam(args) -> int:
+    """Known tasks for the checkers. The judges' part calls paid models and needs --cap."""
+    from .taskgen import exam
+    sb = _sandbox(args.sandbox)
+    extra = exam.load_extra(Path(args.extra)) if args.extra else None
+    if args.judges:
+        if args.cap is None:
+            print("--judges calls paid models: give the most it may spend with --cap", file=sys.stderr)
+            return 2
+        from .core.gateway import Gateway
+        from .core.scope import CallScope
+        from .runtime import model_set, real_providers
+        from .taskgen.agents.llm import RoleLLM
+        from .taskgen.workflow import PROMPTS_DIR
+        from .core.gateway import PromptRegistry
+        config = model_set(args.models)
+        models = {role: args.model for role in config.models} if args.model else config.models
+        cap = _Cap(args.cap)
+        gateway, n, tag = Gateway(real_providers(models.values()), budget=cap), iter(range(1, 10_000)), f"exam-{int(time.time())}"
+        asked = exam.judge_questions(RoleLLM(gateway, PromptRegistry(PROMPTS_DIR), models, lambda: CallScope(tag, tag, f"{tag}/exam", next(n)),
+                                             config.role_params, config.max_tokens), extra)
+    else:
+        asked = exam.questions(extra)
+    asked = [q for q in asked if (not args.check or q.check in args.check) and (not args.question or q.name in args.question)]
+    started = time.monotonic()
+    results = exam.sit(asked, sb, args.workers, lambda r: print(
+        f"{time.monotonic() - started:5.0f}s {'right' if r.right else 'WRONG'}  {r.question.check}: {r.question.name}", file=sys.stderr, flush=True))
+    out = {"marks": exam.marks(results), "wall_s": round(time.monotonic() - started, 1), **({"spent_usd": round(cap.spent, 4)} if args.judges else {})}
+    print(json.dumps(out, indent=1, ensure_ascii=False))
+    return 0 if all(r.right for r in results) else 1
+
+
+class _Cap:
+    """A spending limit for commands that run outside the engine."""
+    def __init__(self, limit: float):
+        self.limit, self.spent, self.held, self.lock = limit, 0.0, 0.0, threading.Lock()
+
+    def reserve(self, scope, est):
+        from .core.errors import BudgetExceeded
+        with self.lock:
+            if self.spent + self.held + est > self.limit:
+                raise BudgetExceeded(f"the cap of ${self.limit} is reached")
+            self.held += est
+        return est
+
+    def settle(self, token, actual):
+        with self.lock:
+            self.held -= token
+            self.spent += actual
 
 
 # ------------------------------------------------------------------ the stack
@@ -233,6 +310,18 @@ def cmd_run(args) -> int:
             print(run_id)
             platform.close()
             return 0
+        if args.graph or args.sources or args.reviewed_graph:
+            from .taskgen.graph_steps import start
+            try:
+                first, begin = start(graph_file=args.graph, folder=args.sources, domain=args.domain, n=args.n,
+                                     graph_id=args.reviewed_graph, paths=[p.split(",") for p in args.path or []])
+            except (ValueError, OSError) as e:
+                print(e, file=sys.stderr)
+                platform.close()
+                return 2
+            print(engine.start_run(first, "batch", begin, paid_approved=args.approve is not None, budget_usd=args.approve or 0.0))
+            platform.close()
+            return 0
         if args.demo_jobs:
             from .taskgen.demo import write_fake_jobs
             jobs = write_fake_jobs(Path(tempfile.mkdtemp(prefix="taskforge-demo-jobs-")))
@@ -244,6 +333,15 @@ def cmd_run(args) -> int:
         run_id = engine.start_run("ingest", "batch", jobs, paid_approved=args.approve is not None,
                                   budget_usd=args.approve or 0.0)
         print(run_id)
+    elif args.action == "back":
+        try:
+            print("\n".join(["cancelled:", *engine.go_back(args.run_id, args.step, args.key)]))
+            waiting = engine.summary(args.run_id)["waiting_on_signals"]
+            print("\n".join(["reviews withdrawn:", *platform.svc.reviews.withdraw(args.run_id, waiting)]))
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            platform.close()
+            return 2
     elif args.action == "reopen":
         print(engine.reopen_branch(args.run_id, args.step, args.key, args.new_key))
     else:
@@ -252,6 +350,25 @@ def cmd_run(args) -> int:
         print(json.dumps({**engine.summary(args.run_id), "pending_reviews": len(platform.svc.reviews.pending(args.run_id)),
                           "export": export}, indent=1, default=str))
     platform.close()
+    return 0
+
+
+def cmd_deliver(args) -> int:
+    from .taskgen import delivery
+    if args.check:
+        wrong = delivery.check(Path(args.out))
+        print("\n".join(wrong) or "every file is as the manifest says")
+        return 1 if wrong else 0
+    platform = _platform("taskforge-cli")
+    try:
+        files = delivery.of_run(platform, args.run_id)
+        delivery.write(files, Path(args.out))
+    except (KeyError, ValueError, FileExistsError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    finally:
+        platform.close()
+    print(f"wrote {len(files)} files to {args.out}")
     return 0
 
 
@@ -271,7 +388,6 @@ def cmd_review(args) -> int:
 def cmd_smoke(args) -> int:
     """Checks both real connections end to end with the smallest calls that exercise every code path."""
     from .core.agent import SOLVER_TOOLS, AgentBudget, run_agent
-    from .core.errors import BudgetExceeded
     from .core.gateway import Gateway, ModelRequest
     from .core.sandbox import FakeSandbox
     from .core.scope import CallScope
@@ -279,16 +395,8 @@ def cmd_smoke(args) -> int:
     from .taskgen.agents.llm import parse_json_reply
     from .taskgen.config import PILOT, QWEN, OPUS
 
-    class Cap:
-        def __init__(self, limit): self.limit, self.spent = limit, 0.0
-        def reserve(self, scope, est):
-            if self.spent + est > self.limit:
-                raise BudgetExceeded(f"smoke cap ${self.limit} reached")
-            return est
-        def settle(self, token, actual): self.spent += actual
-
-    cap = Cap(args.cap)
-    gw = Gateway(real_providers(), budget=cap)
+    cap = _Cap(args.cap)
+    gw = Gateway(real_providers((OPUS, QWEN)), budget=cap)
     n = iter(range(1, 1000))
     tag = f"smoke-{int(time.time())}"
     scope = lambda: CallScope(tag, tag, f"{tag}/smoke", next(n))   # noqa: E731
@@ -357,10 +465,12 @@ def main(argv=None) -> int:
 
     d = sub.add_parser("demo", help="whole workflow with scripted models")
     d.add_argument("--sandbox", choices=("fake", "docker"), default="fake")
-    d.add_argument("--world", help="JSON object of WorldConfig fields")
+    d.add_argument("--flow", choices=("failures", "graph"), default="failures", help="which way of making tasks to run")
+    d.add_argument("--world", help="JSON object of WorldConfig fields (GraphWorld fields with --flow graph)")
     d.add_argument("--proposals", type=int, default=1, help="with --sandbox docker: proposals per pattern")
     d.add_argument("--stack", metavar="URL", help="drive a running stack through its api, e.g. http://127.0.0.1:58800")
     d.add_argument("--serve", type=int, metavar="PORT", help="serve the run on the memory backend; reviews wait for you")
+    d.add_argument("--deliver", metavar="DIR", help="also write the delivery (see `deliver`) of the scripted run")
     d.add_argument("--budget", type=float, default=5.0)
     d.add_argument("--timeout", type=float, default=900.0)
     d.set_defaults(fn=cmd_demo)
@@ -373,7 +483,21 @@ def main(argv=None) -> int:
     c = sub.add_parser("check-task", help="run the executed gates on a task directory")
     c.add_argument("task")
     c.add_argument("--sandbox", choices=("fake", "docker"), default="docker")
+    c.add_argument("--wrong-solutions", metavar="FILE", help="JSON in the Wrong Solution Writer's reply format")
+    c.add_argument("--workers", type=int, default=4, help="wrong solutions tried at the same time")
     c.set_defaults(fn=cmd_check_task)
+
+    ex = sub.add_parser("exam", help="ask every check about tasks whose defects are known")
+    ex.add_argument("--sandbox", choices=("fake", "docker"), default="docker")
+    ex.add_argument("--check", action="append", help="only this check; may be given several times")
+    ex.add_argument("--question", action="append", help="only the question with this name; may be given several times")
+    ex.add_argument("--extra", metavar="FILE", help="more tasks with known defects (JSON, see taskgen/exam.py)")
+    ex.add_argument("--workers", type=int, default=3, help="questions at the same time")
+    ex.add_argument("--judges", action="store_true", help="PAID: the model judges instead of the program's checks")
+    ex.add_argument("--cap", type=float, metavar="USD", help="with --judges: the most it may spend")
+    ex.add_argument("--models", default="open", help="with --judges: the set of models, open or claude")
+    ex.add_argument("--model", help="with --judges: this one model answers everything, e.g. openrouter/z-ai/glm-5.3-flash")
+    ex.set_defaults(fn=cmd_exam)
 
     db = sub.add_parser("db", help="database setup")
     db.add_argument("action", choices=("init",))
@@ -400,6 +524,13 @@ def main(argv=None) -> int:
     start.add_argument("--demo-jobs", action="store_true")
     start.add_argument("--from-patterns", nargs="+", metavar="PATTERN_ID",
                        help="skip mining: start at proposal generation from patterns an earlier run mined")
+    start.add_argument("--graph", metavar="FILE", help="tasks from this graph of real work; a person reviews it first (H0)")
+    start.add_argument("--sources", metavar="DIR", help="tasks from a graph mined from the documents in DIR (sources.json)")
+    start.add_argument("--domain", default="", help="with --sources: the field, e.g. 'ML training and evaluation'")
+    start.add_argument("--reviewed-graph", metavar="GRAPH_ID", help="tasks from a graph that a person reviewed in an earlier run")
+    start.add_argument("--n", type=int, help="with a graph: how many paths to draw")
+    start.add_argument("--path", action="append", metavar="A3,A4,A6,A8",
+                       help="with a graph: this path instead of drawn ones; may be given several times")
     start.add_argument("--approve", type=float, metavar="BUDGET_USD", help="approve paid steps with this budget")
     status = rs.add_parser("status")
     status.add_argument("run_id")
@@ -408,7 +539,17 @@ def main(argv=None) -> int:
     reopen.add_argument("step")
     reopen.add_argument("key")
     reopen.add_argument("--new-key", required=True)
+    back = rs.add_parser("back", help="operator: an open branch goes back to a step it has finished (stop the workers first)")
+    back.add_argument("run_id")
+    back.add_argument("step")
+    back.add_argument("key")
     r.set_defaults(fn=cmd_run)
+
+    de = sub.add_parser("deliver", help="write the accepted tasks of a run with their records and quality card")
+    de.add_argument("run_id", nargs="?", default="")
+    de.add_argument("--out", required=True, metavar="DIR")
+    de.add_argument("--check", action="store_true", help="instead: compare the files in DIR with its manifest")
+    de.set_defaults(fn=cmd_deliver)
 
     v = sub.add_parser("review", help="file-based review flow")
     v.add_argument("action", choices=("export", "import"))

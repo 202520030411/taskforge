@@ -1,0 +1,6 @@
+[metadata]
+name = "rename-fields"
+author = "evaluation team"
+
+[verifier]
+timeout_sec = 600

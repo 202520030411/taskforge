@@ -10,6 +10,9 @@ from .base import (CANARY, DECOY_CONTENT, DECOY_PATH, BuildError, ExecResult, Sa
                    section, session, truncate_tail, workspace_files)
 from .docker import DockerSandbox
 from .fake import FakeSandbox
+from .probes import ProbeOutput, run_probes
+from .tree import Tree, read_tree
 
 __all__ = ["BuildError", "CANARY", "DECOY_CONTENT", "DECOY_PATH", "DockerSandbox", "ExecResult", "FakeSandbox",
-           "Sandbox", "SandboxBusy", "SandboxError", "SandboxUnavailable", "VerifyResult", "section", "session", "truncate_tail", "workspace_files"]
+           "ProbeOutput", "Sandbox", "SandboxBusy", "SandboxError", "SandboxUnavailable", "Tree", "VerifyResult", "read_tree", "run_probes",
+           "section", "session", "truncate_tail", "workspace_files"]

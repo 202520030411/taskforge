@@ -1,0 +1,6 @@
+[metadata]
+name = "restore-index"
+author = "evaluation team"
+
+[verifier]
+timeout_sec = 600

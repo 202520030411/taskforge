@@ -48,6 +48,10 @@ class ToolRegistry:
             raise ValueError(f"tool {tool.name!r} registered twice")
         self._tools[tool.name] = tool
 
+    def plus(self, *tools: Tool) -> "ToolRegistry":
+        """A new registry with these tools added; this one stays as it is."""
+        return ToolRegistry([*self._tools.values(), *tools])
+
     def names(self) -> list[str]:
         return list(self._tools)
 

@@ -180,20 +180,25 @@ class Gateway:
         except BaseException:
             self.breaker.abort(name)        # no call was made, so this was not the probe
             raise
-        started = time.monotonic()
+        started, wasted = time.monotonic(), []          # wasted: the price of replies that could not be used
         try:
-            response = self._call_with_retries(provider, name, request, role)
+            response = self._call_with_retries(provider, name, request, role, wasted)
         except BaseException:
-            self.budget.settle(token, 0.0)
+            self.budget.settle(token, sum(wasted))
             raise
+        if wasted:
+            response = dataclasses.replace(response, cost_usd=response.cost_usd + sum(wasted))
         self.budget.settle(token, response.cost_usd)
         return response, time.monotonic() - started
 
-    def _call_with_retries(self, provider: Provider, name: str, request: ModelRequest, role: str) -> ModelResponse:
+    def _call_with_retries(self, provider: Provider, name: str, request: ModelRequest, role: str,
+                           wasted: list[float]) -> ModelResponse:
         for attempt in range(1, self.max_tries + 1):
             try:
                 response = provider.call(request, role=role)
             except ProviderError as e:
+                if e.cost_usd:
+                    wasted.append(e.cost_usd)
                 if e.unavailable:
                     raise Retryable(f"{name}: unavailable: {e}", delay_s=60.0, consume_attempt=False) from e
                 if not e.retryable:

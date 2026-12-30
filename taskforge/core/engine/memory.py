@@ -13,6 +13,7 @@ the clock jumps forward, so tests with back-off delays run instantly.
 from __future__ import annotations
 
 import itertools
+import re
 import traceback
 from dataclasses import dataclass, field
 from enum import Enum
@@ -183,6 +184,35 @@ class InMemoryEngine:
         parent.open_branches += 1
         self._event(sr, sr.status, sr.status, f"re-run as {new_key} by operator")
         return child.id
+
+    def go_back(self, run_id: str, step: str, key: str) -> list[str]:
+        """Same rule as PgEngine.go_back."""
+        sr = self.get(run_id, step, key)
+        if sr is None or sr.status != StepStatus.SUCCEEDED:
+            raise ValueError(f"{step}[{key}] is not a finished step of {run_id}")
+        branch = (sr.join_parent_id, sr.branch_root_id, sr.join_gen)
+        later = [s for s in self.steps.values() if s.run_id == run_id and s.seq > sr.seq and not re.search(r"~\d+$", s.key)
+                 and (s.join_parent_id, s.branch_root_id, s.join_gen) == branch]
+        open_ = [s for s in later if s.status in OPEN]
+        if len(open_) != 1:
+            raise ValueError(f"{step}[{key}]: its branch has {len(open_)} open ends, not one")
+        below = {sr.id, *(s.id for s in later)}
+        for s in sorted(self.steps.values(), key=lambda s: s.seq):            # a child is always newer than its parent
+            if s.join_parent_id in below and s not in later and not re.search(r"~\d+$", s.key):
+                below.add(s.id)
+                later.append(s)
+        names = []
+        for s in sorted(later, key=lambda s: s.seq):
+            names.append(f"{s.step}[{s.key}]")
+            del self._index[(run_id, s.step, s.key)]
+            s.key = f"{s.key}~{1 + sum((r, st) == (run_id, s.step) and k.startswith(s.key + '~') for r, st, k in self._index)}"
+            self._index[(run_id, s.step, s.key)] = s.id
+            if s.status in OPEN:
+                self._transition(s, StepStatus.CANCELLED, f"the branch went back to {step}[{key}]")
+        sr.attempt, sr.output, sr.state, sr.resume, sr.open_branches, sr.branch_results = 0, None, None, None, 0, []
+        sr.available_at = self.clock.time()
+        self._transition(sr, StepStatus.PENDING, "the branch went back to this step")
+        return names
 
     # ------------------------------------------------------- budget guard
     def reserve(self, scope, estimate_usd: float) -> tuple[str, float]:

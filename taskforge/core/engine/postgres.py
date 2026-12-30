@@ -205,6 +205,43 @@ class PgEngine:
             self._event(c, row, row["status"], row["status"], f"re-run as {new_key} by operator")
         return new_id
 
+    def go_back(self, run_id: str, step: str, key: str) -> list[str]:
+        """Operator action: a branch that is still open goes back to a step it has finished, for example after the code
+        of that step was corrected. What the branch did since then is cancelled and kept under other keys ("<key>~1"), so
+        that the same steps can run again. The step itself keeps its key, and with it the answers of the model calls it
+        already paid for. Stop the workers first: a step that is running now would go on until its next commit."""
+        with self.db.tx() as c:
+            row = c.execute("SELECT * FROM step_runs WHERE run_id = %s AND step = %s AND key = %s FOR UPDATE", (run_id, step, key)).fetchone()
+            if row is None or row["status"] != "SUCCEEDED":
+                raise ValueError(f"{step}[{key}] is not a finished step of {run_id}")
+            later = c.execute(
+                "WITH RECURSIVE later AS (SELECT id FROM step_runs WHERE run_id = %(run)s AND (join_parent_id = %(id)s OR seq > %(seq)s "
+                "AND join_gen = %(gen)s AND join_parent_id IS NOT DISTINCT FROM %(parent)s AND branch_root_id IS NOT DISTINCT FROM %(root)s) "
+                "UNION SELECT s.id FROM step_runs s JOIN later l ON s.join_parent_id = l.id) "
+                "SELECT s.* FROM step_runs s JOIN later USING (id) WHERE s.key !~ '~[0-9]+$' ORDER BY s.seq FOR UPDATE OF s",
+                {"run": run_id, "seq": row["seq"], "gen": row["join_gen"], "parent": row["join_parent_id"], "root": row["branch_root_id"],
+                 "id": row["id"]}).fetchall()
+            open_ = [r for r in later if r["status"] in ("PENDING", "RUNNING", "WAITING")
+                     and (r["join_parent_id"], r["branch_root_id"]) == (row["join_parent_id"], row["branch_root_id"])]
+            if len(open_) != 1:
+                raise ValueError(f"{step}[{key}]: its branch has {len(open_)} open ends, not one")
+            for r in later:
+                self._release_reservations(c, r["id"])
+                c.execute("UPDATE step_runs SET key = %s, status = CASE WHEN status IN ('PENDING', 'RUNNING', 'WAITING') THEN 'CANCELLED' "
+                          "ELSE status END, lease_token = lease_token + 1, finished_at = COALESCE(finished_at, now()) WHERE id = %s",
+                          (self._free_key(c, r), r["id"]))
+                self._event(c, r, r["status"], "CANCELLED", f"the branch went back to {step}[{key}]")
+            c.execute("UPDATE step_runs SET status = 'PENDING', attempt = 0, output = NULL, state = NULL, resume = NULL, open_branches = 0, "
+                      "available_at = now(), finished_at = NULL WHERE id = %s", (row["id"],))
+            self._event(c, row, "SUCCEEDED", "PENDING", "the branch went back to this step")
+        return [f"{r['step']}[{r['key']}]" for r in later]
+
+    @staticmethod
+    def _free_key(c, row: dict) -> str:
+        n = c.execute("SELECT count(*) AS n FROM step_runs WHERE run_id = %s AND step = %s AND starts_with(key, %s)",
+                      (row["run_id"], row["step"], row["key"] + "~")).fetchone()["n"]
+        return f"{row['key']}~{n + 1}"
+
     # ------------------------------------------------------- budget guard
     def reserve(self, scope: CallScope, estimate_usd: float) -> tuple[str, int]:
         with self.db.tx() as c:

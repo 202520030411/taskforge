@@ -1,0 +1,6 @@
+[metadata]
+name = "render-table"
+author = "evaluation team"
+
+[verifier]
+timeout_sec = 600

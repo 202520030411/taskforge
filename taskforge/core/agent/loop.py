@@ -48,7 +48,10 @@ def execute_tool(sandbox: Sandbox, sid: str, call: ToolCall, budget: AgentBudget
 def run_agent(*, gateway: Gateway, next_scope: Callable[[], CallScope], role: str, model: str, system: str,
               task_prompt: str, sandbox: Sandbox, sid: str, budget: AgentBudget = AgentBudget(),
               tools: tuple[ToolSpec, ...] = SOLVER_TOOLS, params: Mapping | None = None,
-              tags: Mapping | None = None, prompt_version: str = "", max_tokens: int = 16000) -> AgentResult:
+              tags: Mapping | None = None, prompt_version: str = "", max_tokens: int = 16000,
+              registry: ToolRegistry = DEFAULT_REGISTRY) -> AgentResult:
+    """`registry`: where the tools in `tools` are defined. A role with a tool of its own (for example "run my
+    solution in a fresh container") passes DEFAULT_REGISTRY plus that tool."""
     allowed = {t.name: t for t in tools}
     messages: list[dict] = [{"role": "user", "content": task_prompt}]
     result = AgentResult(steps=[AgentStep(source="user", message=task_prompt)])
@@ -65,7 +68,7 @@ def run_agent(*, gateway: Gateway, next_scope: Callable[[], CallScope], role: st
         assistant = {"role": "assistant", "content": reply.text,
                      "tool_calls": [{"id": c.id, "name": c.name, "arguments": dict(c.arguments)} for c in reply.tool_calls]}
         if reply.raw is not None:
-            assistant["raw"] = [dict(b) for b in reply.raw]   # sent back exactly as received (Anthropic)
+            assistant["raw"] = [dict(b) for b in reply.raw]   # thinking, sent back exactly as received
         messages.append(assistant)
         if reply.refusal is not None:
             result.steps.append(AgentStep(source="agent", message=f"[refused: {reply.refusal}]"))
@@ -79,7 +82,7 @@ def run_agent(*, gateway: Gateway, next_scope: Callable[[], CallScope], role: st
         finished = False
         for call in reply.tool_calls:
             # zero bytes (e.g. from cat on a binary file) cannot be stored in Postgres JSON; show them visibly
-            obs = execute_tool(sandbox, sid, call, budget, allowed).replace("\x00", "\\0")
+            obs = execute_tool(sandbox, sid, call, budget, allowed, registry).replace("\x00", "\\0")
             observations.append(obs)
             messages.append({"role": "tool", "tool_call_id": call.id, "content": obs})
             finished = finished or call.name == "finish"

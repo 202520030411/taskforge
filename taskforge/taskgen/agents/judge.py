@@ -5,9 +5,9 @@ Its verdict is an audit signal and never a gate (invariant 1).
 """
 from __future__ import annotations
 
-import json
 from typing import Mapping, Sequence
 
+from .. import coverage
 from ..views import JudgeView, clip_middle
 from .llm import RoleLLM
 
@@ -24,10 +24,12 @@ def blind_judge(llm: RoleLLM, instruction: str, views: Sequence[JudgeView]) -> t
     return (verdict if verdict in VERDICTS else "cannot_judge"), str(reply["evidence"])[:2000]
 
 
-def leak_suspicion(llm: RoleLLM, files: Mapping[str, str]) -> tuple[bool, str]:
+def leak_suspicion(llm: RoleLLM, files: Mapping[str, str], results: Mapping[str, str]) -> tuple[bool, str]:
+    """`results`: the files the reference solution leaves behind. Without them the model has to work out itself whether
+    a number in a note is the right one, and in the exam of 2026-12-27 it got that wrong."""
     visible = {p: c for p, c in files.items() if p == "instruction.md" or p.startswith("environment/app/")}
     hidden = {p: c for p, c in files.items() if p.startswith(("tests/", "solution/"))}
     reply = llm.ask_json("leak_checker", required=("suspect", "reason"),
-                         visible=clip_middle(json.dumps(visible, indent=1), 30000),
-                         hidden=clip_middle(json.dumps(hidden, indent=1), 30000))
+                         visible=coverage.dumps(visible, 40_000), results=coverage.dumps(dict(results), 8_000),
+                         hidden=coverage.dumps(hidden, 15_000))
     return bool(reply["suspect"]), str(reply["reason"])[:1000]

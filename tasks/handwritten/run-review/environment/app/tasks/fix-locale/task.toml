@@ -1,0 +1,7 @@
+[metadata]
+name = "fix-locale"
+author = "evaluation team"
+fix_commit = "7be01d4"        # still in the history of the repository the agent works in
+
+[verifier]
+timeout_sec = 600

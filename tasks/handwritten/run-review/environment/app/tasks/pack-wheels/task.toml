@@ -1,0 +1,6 @@
+[metadata]
+name = "pack-wheels"
+author = "evaluation team"
+
+[verifier]
+timeout_sec = 600

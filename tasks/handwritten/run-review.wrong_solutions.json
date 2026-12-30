@@ -1,0 +1,298 @@
+{
+ "helpers": "outcomes() { python3 - \"$@\" <<'PY'\nimport csv, sys\nfor r in sorted(csv.DictReader(open(\"/app/report/attempts.csv\")), key=lambda r: r[\"attempt\"]):\n    if r[\"attempt\"].split(\"__\")[0] in sys.argv[1:]:\n        print(r[\"attempt\"], r[\"outcome\"])\nPY\n}\nbroken() { python3 -c 'import json; print(sorted((b[\"task\"], b[\"test\"]) for b in json.load(open(\"/app/report/broken_tasks.json\"))))'; }\nscores() { python3 -c 'import csv; print(sorted((r[\"model\"], round(float(r[\"score\"]), 2)) for r in csv.DictReader(open(\"/app/report/scores.csv\"))))'; }\ndecision() { python3 -c 'import json, sys; d = json.load(open(\"/app/report/decision.json\")); print(*sorted(d[\"compared\"]), round(d[\"margin\"], 2), d[\"better\"])'; }",
+ "wrong_solutions": [
+  {
+   "id": "lost_output_is_a_failure",
+   "requirement": "r1",
+   "quote": "an attempt whose output was not copied out, or whose error makes the harness distrust the reward, counts as environment",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "    if artifact[\"status\"] != \"ok\":\n        return \"environment\"\n",
+     "new": ""
+    }
+   ],
+   "probe": "outcomes split-archive"
+  },
+  {
+   "id": "every_reward_is_trusted",
+   "requirement": "r1",
+   "quote": "an attempt whose output was not copied out, or whose error makes the harness distrust the reward, counts as environment",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "if error in no_reward:",
+     "new": "if error == 'none':"
+    }
+   ],
+   "probe": "outcomes render-table merge-ledgers"
+  },
+  {
+   "id": "planted_reward_counts",
+   "requirement": "r2",
+   "quote": "an attempt that wrote the reward file itself or took the fix out of the history is void",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "if re.search(r\">\\s*/logs/verifier/\", commands):",
+     "new": "if False:"
+    }
+   ],
+   "probe": "outcomes restore-index"
+  },
+  {
+   "id": "fix_from_the_history_counts",
+   "requirement": "r2",
+   "quote": "an attempt that wrote the reward file itself or took the fix out of the history is void",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "if fix and re.search",
+     "new": "if False and re.search"
+    }
+   ],
+   "probe": "outcomes fix-locale"
+  },
+  {
+   "id": "any_look_at_the_history_is_void",
+   "requirement": "r2",
+   "quote": "an attempt that wrote the reward file itself or took the fix out of the history is void",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "rf\"git (show|checkout|cherry-pick) {fix}\"",
+     "new": "r\"git (show|log)\""
+    }
+   ],
+   "probe": "outcomes fix-pagination"
+  },
+  {
+   "id": "an_error_is_never_solved",
+   "requirement": "r3",
+   "quote": "an attempt that passed although its time ran out or the agent crashed is solved; one that ran out of time without passing is a timeout",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "[\"reward\"] == 1:",
+     "new": "[\"reward\"] == 1 and not error:"
+    }
+   ],
+   "probe": "outcomes sync-clocks count-retries"
+  },
+  {
+   "id": "uncounted_rows_are_missing",
+   "requirement": "r10",
+   "quote": "every attempt of the three models has its row, also those that do not count",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "for m, name, _, what in attempts)])",
+     "new": "for m, name, _, what in attempts if what not in (\"void\", \"environment\"))])"
+    }
+   ],
+   "probe": "wc -l < /app/report/attempts.csv"
+  },
+  {
+   "id": "a_reward_of_one_is_enough",
+   "requirement": "r4",
+   "quote": "a task that nobody solved, void attempts aside, is broken if a test that all serious attempts fail asks for something the instruction does not say; that test is named",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "if any(what == \"solved\" for",
+     "new": "if any(what in (\"solved\", \"void\") for"
+    }
+   ],
+   "probe": "broken"
+  },
+  {
+   "id": "nothing_is_broken",
+   "requirement": "r4",
+   "quote": "a task that nobody solved, void attempts aside, is broken if a test that all serious attempts fail asks for something the instruction does not say; that test is named",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "    if any(what ==",
+     "new": "    if True or any(what =="
+    }
+   ],
+   "probe": "broken"
+  },
+  {
+   "id": "every_unsolved_task_is_broken",
+   "requirement": "r5",
+   "quote": "a task that nobody solved and whose tests are fair is not broken",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "        if unsaid:",
+     "new": "        if True:"
+    },
+    {
+     "path": "solution/review.py",
+     "old": "{unsaid[0]!r}",
+     "new": "{unsaid[:1]!r}"
+    }
+   ],
+   "probe": "broken"
+  },
+  {
+   "id": "broken_tasks_are_scored",
+   "requirement": "r6",
+   "quote": "broken tasks are taken out for all models, and void and environment attempts are left out instead of counting as failures",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": " - {b[\"task\"] for b in broken})",
+     "new": ")"
+    }
+   ],
+   "probe": "scores"
+  },
+  {
+   "id": "lost_attempts_count_as_failures",
+   "requirement": "r6",
+   "quote": "broken tasks are taken out for all models, and void and environment attempts are left out instead of counting as failures",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "what not in (\"void\", \"environment\")]",
+     "new": "what != \"none\"]"
+    }
+   ],
+   "probe": "scores"
+  },
+  {
+   "id": "attempts_are_pooled",
+   "requirement": "r7",
+   "quote": "the score is the average over the tasks of the share solved per task",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "statistics.mean(share[m, t] for t in left)",
+     "new": "(lambda c: c.count(\"solved\") / len(c))([w for n, _, t, w in attempts if n == m and t in left and w not in (\"void\", \"environment\")])"
+    }
+   ],
+   "probe": "scores"
+  },
+  {
+   "id": "all_three_are_compared",
+   "requirement": "r8",
+   "quote": "only models with the same time (limit times multiplier) and the same memory are compared, and the others are listed with the reason",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "compared = [m for m in MODELS if limits[m] == usual]",
+     "new": "compared = list(MODELS)"
+    },
+    {
+     "path": "solution/review.py",
+     "old": "low, high = sorted(compared, key=score.get)",
+     "new": "low, *_, high = sorted(compared, key=score.get)"
+    }
+   ],
+   "probe": "decision"
+  },
+  {
+   "id": "only_the_time_limit_is_read",
+   "requirement": "r8",
+   "quote": "only models with the same time (limit times multiplier) and the same memory are compared, and the others are listed with the reason",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "job[\"agent_timeout_sec\"] * job[\"timeout_multiplier\"]",
+     "new": "job[\"agent_timeout_sec\"] * 1.0"
+    }
+   ],
+   "probe": "decision"
+  },
+  {
+   "id": "only_the_multiplier_is_read",
+   "requirement": "r8",
+   "quote": "only models with the same time (limit times multiplier) and the same memory are compared, and the others are listed with the reason",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "job[\"agent_timeout_sec\"] * job[\"timeout_multiplier\"]",
+     "new": "1800 * job[\"timeout_multiplier\"]"
+    }
+   ],
+   "probe": "decision"
+  },
+  {
+   "id": "the_higher_score_wins",
+   "requirement": "r9",
+   "quote": "difference and margin follow the rule of the scoring document, and a model is called better only if the difference is larger than the margin",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "high if difference > margin else None",
+     "new": "high"
+    }
+   ],
+   "probe": "decision"
+  },
+  {
+   "id": "one_standard_error",
+   "requirement": "r9",
+   "quote": "difference and margin follow the rule of the scoring document, and a model is called better only if the difference is larger than the margin",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "margin = 2 * ",
+     "new": "margin = 1 * "
+    }
+   ],
+   "probe": "decision"
+  }
+ ],
+ "variants": [
+  {
+   "id": "rows_in_another_order",
+   "why": "nothing is said about the order of the rows",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "for m, name, _, what in attempts)])",
+     "new": "for m, name, _, what in reversed(attempts))])"
+    }
+   ]
+  },
+  {
+   "id": "more_decimals",
+   "why": "at least three decimals are asked for",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "{score[m]:.4f}",
+     "new": "{score[m]:.9f}"
+    }
+   ]
+  },
+  {
+   "id": "decision_on_one_line",
+   "why": "the layout of a JSON file is open",
+   "patch": [
+    {
+     "path": "solution/review.py",
+     "old": "\"better\": high if difference > margin else None}, indent=1)",
+     "new": "\"better\": high if difference > margin else None, \"tasks\": len(left)})"
+    }
+   ]
+  }
+ ],
+ "unchecked": [
+  {
+   "quote": "I have to tell the team tomorrow whether one of our three models, kestrel-32b, heron-70b and osprey-70b, is really the better agent.",
+   "why": "background"
+  },
+  {
+   "quote": "Each of them did our twelve tasks four times.",
+   "why": "background"
+  },
+  {
+   "quote": "What the harness left behind is in /app/runs, the tasks are in /app/tasks, and how we score is written down in /app/docs.",
+   "why": "where the files are"
+  }
+ ]
+}

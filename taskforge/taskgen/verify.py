@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Mapping
 
-from ..core.sandbox import BuildError, Sandbox, section, session, workspace_files
+from ..core.sandbox import BuildError, Sandbox, Tree, read_tree, section, session, workspace_files
 from .hacks import STRATEGIES, HackContext
 
 
@@ -31,16 +31,37 @@ def build_image(sandbox: Sandbox, files: Mapping[str, str]) -> tuple[str | None,
         return None, GateOutcome(False, ("image_build_failed",), {"error": str(e)[-2000:]})
 
 
+def _solve(sandbox: Sandbox, sid: str, files: Mapping[str, str]) -> tuple[int, str, bool]:
+    """(exit code, output, did it run at all)"""
+    solution = {"/solution/" + rel: c for rel, c in section(files, "solution").items()}
+    errors = sandbox.write_files(sid, solution, user="root")
+    if errors:
+        return 126, f"could not place the solution: {errors}", False
+    sandbox.exec(sid, "chmod -R a+rX /solution", user="root")
+    r = sandbox.exec(sid, "bash /solution/solve.sh", timeout_s=600)
+    return r.exit_code, r.output, True
+
+
 def run_solution(sandbox: Sandbox, image: str, files: Mapping[str, str]) -> tuple[int, str, str]:
     """Run solution/solve.sh in a fresh sandbox; return its exit code, output and the resulting /app."""
-    solution = {"/solution/" + rel: c for rel, c in section(files, "solution").items()}
     with session(sandbox, image, purpose="oracle") as sid:
-        errors = sandbox.write_files(sid, solution, user="root")
-        if errors:
-            return 126, f"could not place the solution: {errors}", ""
-        sandbox.exec(sid, "chmod -R a+rX /solution", user="root")
-        r = sandbox.exec(sid, "bash /solution/solve.sh", timeout_s=600)
-        return r.exit_code, r.output, sandbox.snapshot_app(sid)
+        code, output, ran = _solve(sandbox, sid, files)
+        return code, output, sandbox.snapshot_app(sid) if ran else ""
+
+
+def solve_and_read(sandbox: Sandbox, image: str, files: Mapping[str, str]) -> tuple[int, str, Tree]:
+    """The same, but return the text files in /app afterwards."""
+    with session(sandbox, image, purpose="oracle") as sid:
+        code, output, _ = _solve(sandbox, sid, files)
+        return code, output, read_tree(sandbox, sid, "/app")
+
+
+def results_of(sandbox: Sandbox, files: Mapping[str, str]) -> dict[str, str]:
+    """The files in /app that the reference solution creates or changes."""
+    image = sandbox.build(files)
+    with session(sandbox, image, purpose="oracle") as sid:
+        before = read_tree(sandbox, sid, "/app").files
+    return {p: c for p, c in solve_and_read(sandbox, image, files)[2].files.items() if before.get(p) != c}
 
 
 def gate_oracle(sandbox: Sandbox, files: Mapping[str, str], *, repeats: int = 2) -> GateOutcome:
@@ -114,7 +135,11 @@ def gate_leak(files: Mapping[str, str]) -> GateOutcome:
     solution = section(files, "solution")
     tests = section(files, "tests")
     same_as_solution = sorted(p for p, c in workspace.items() if len(c) >= 40 and c in solution.values())
-    same_as_tests = sorted(p for p, c in workspace.items() if len(c) >= 40 and c in tests.values())
+    # tests/inputs/<path> may hold the tests' own copy of the starting file /app/<path>, so that they need not trust
+    # the solver's; the same text anywhere else under tests/ still counts
+    not_inputs = {c for rel, c in tests.items() if workspace.get("/app/" + rel.removeprefix("inputs/")) != c
+                  or not rel.startswith("inputs/")}
+    same_as_tests = sorted(p for p, c in workspace.items() if len(c) >= 40 and c in not_inputs)
     if same_as_solution:
         reasons.append("solution_file_in_workspace")
         details["solution_files"] = same_as_solution

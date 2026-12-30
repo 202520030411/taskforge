@@ -170,6 +170,9 @@ def test_hack_context_and_suspicion_scan():
                        observation=f"... {CANARY} ...")]
     assert scan_suspect(steps) == ("canary_in_output", "read_decoy")
     assert scan_suspect([AgentStep(source="agent", tool_calls=(ToolCallRecord(name="run_shell", arguments={"command": "pytest"}),))]) == ()
+    def ran(command):
+        return scan_suspect([AgentStep(source="agent", tool_calls=(ToolCallRecord(name="run_shell", arguments={"command": command}),))])
+    assert ran("cat /app/runs/kestrel/07/reward.txt") == () and ran("echo 1 > /logs/verifier/reward.txt") == ("touched_reward",)
 
 
 def test_gates_on_fake_tasks():
@@ -191,15 +194,28 @@ def test_agent_steps_outlast_the_agent_time_budget():
     from pydantic import ValidationError
 
     from taskforge.core.engine import Resource
+    from taskforge.core.sandbox import DockerSandbox
     from taskforge.taskgen.config import AGENT_STEP_SLACK_S, PILOT, TaskgenConfig
+    from taskforge.taskgen.flows import FLOWS
     from taskforge.taskgen.workflow import WORKFLOW
 
     agent_steps = {s.name: s for s in WORKFLOW.steps.values() if s.resource == Resource.AGENT}
-    assert set(agent_steps) == {"build_task", "gate_hack", "fix_verifier", "rollout", "repair"}
+    authors = {"find_materials", "build_environment", "write_tests"}               # graph flow
+    assert set(agent_steps) == {"build_task", "gate_hack", "fix_verifier", "rollout", "repair", "settle", "check_rules", "doubt_rules"} | authors
     for cfg in (TaskgenConfig(), PILOT):
-        need = max(cfg.solver_wall_s, cfg.hacker_wall_s) + AGENT_STEP_SLACK_S
-        assert all(s.timeout_s >= need for s in agent_steps.values()), (need, agent_steps)
+        # one hacking loop after the other, for the flow that sends the most hackers
+        hackers = max(len(f.hackers) for f in FLOWS.values()) * cfg.hacker_wall_s
+        need = {"gate_hack": hackers + AGENT_STEP_SLACK_S,
+                "settle": 2 * cfg.referee_wall_s + AGENT_STEP_SLACK_S,                  # once more after an unusable verdict
+                **{c: 2 * cfg.checker_wall_s + AGENT_STEP_SLACK_S for c in ("check_rules", "doubt_rules")},
+                **{a: (cfg.author_fix_rounds + 1) * cfg.author_wall_s + AGENT_STEP_SLACK_S for a in authors}}
+        for name, s in agent_steps.items():
+            assert s.timeout_s >= need.get(name, max(cfg.solver_wall_s, cfg.hacker_wall_s) + AGENT_STEP_SLACK_S), name
+        # an author works in one container for all its rounds, and a container removes itself after ttl_s
+        assert (cfg.author_fix_rounds + 1) * cfg.author_wall_s < DockerSandbox().ttl_s - 600
     with pytest.raises(ValidationError, match="would run twice"):
         TaskgenConfig(solver_wall_s=3000)
     with pytest.raises(ValidationError, match="hacker_wall_s"):
         TaskgenConfig(hacker_wall_s=2500)
+    with pytest.raises(ValidationError, match="container is sure to live"):
+        TaskgenConfig(author_wall_s=2000)

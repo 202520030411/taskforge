@@ -25,10 +25,11 @@ from ..runtime import Platform
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"     # written by `npm run build` in web/
 STAGE_HELP = {
+    "H0": "Is each arrow something people in this field really do? Untick the ones that are not. Every task made later follows these arrows.",
     "H1": "Check each bad pattern before any task is built from it. Untick a pattern to delete it.",
     "H2": "Is this proposal aimed at the pattern, and not a copy of a benchmark task?",
     "H3": "Automatic repair gave up. Edit one area of the task, or drop it.",
-    "H4": "The judge flagged this task, or it was sampled. Keep it or reject it.",
+    "H4": "The judge flagged this task, a passing run broke a rule, or it was sampled. Keep it or reject it.",
     "H5": "Did this passing attempt really solve the task, or take a shortcut?",
     "H6": "Last stop before export. Look at the funnel and coverage.",
     "H7": "Label blind, with the judge's four labels.",
@@ -50,6 +51,14 @@ class StartRun(BaseModel):
     strong_jobs: list[str] = []
     weak_jobs: list[str] = []
     demo_jobs: bool = False            # write the small scripted "stored runs" and use those
+    # tasks from a graph of real work (one of the first three), see graph_steps.start
+    graph_file: str | None = None
+    sources_dir: str | None = None
+    graph_id: str | None = None
+    domain: str = ""
+    n: int | None = None
+    paths: list[list[str]] = []
+    demo_graph: bool = False           # write the small scripted graph and use that
 
 
 def _pretty(value: Any) -> str:
@@ -138,10 +147,20 @@ def create_app(platform: Platform) -> FastAPI:
         item = review_or_404(review_id)
         form = await request.form()
         payload: dict[str, Any] = {}
+        if item.stage == "H0":
+            kept = set(form.getlist("keep"))
+            payload["drop"] = [a["id"] for a in item.material["arrows"] if a["id"] not in kept]
         if item.stage == "H1":
             payload["keep"] = form.getlist("keep")
         if item.stage == "H3" and form.get("edit_path"):
             payload["files"] = {str(form["edit_path"]): str(form.get("edit_content", ""))}
+        table = str(form.get("edit_table") or "").replace("\r\n", "\n")
+        if item.stage == "H3" and table.strip() and table.strip() != item.material.get("requirements_json", "").strip():
+            try:
+                json.loads(table)
+            except ValueError as e:
+                return review(request, review_id, error=f"requirements.json is not valid JSON: {e}")
+            payload.setdefault("files", {})["requirements.json"] = table
         try:
             svc.reviews.submit(review_id, str(form.get("decision", "")), str(form.get("reason_code", "")),
                                notes=str(form.get("notes", "")), minutes_spent=float(form.get("minutes_spent") or 0),
@@ -190,6 +209,17 @@ def create_app(platform: Platform) -> FastAPI:
 
     @app.post("/api/runs")
     def api_start(body: StartRun):
+        if body.demo_graph:
+            from ..taskgen.demo_graph import write_graph
+            body.graph_file = str(write_graph(Path(tempfile.mkdtemp(prefix="taskforge-demo-graph-"))))
+        if body.graph_file or body.sources_dir or body.graph_id:
+            from ..taskgen.graph_steps import start
+            try:
+                first, begin = start(graph_file=body.graph_file, folder=body.sources_dir, graph_id=body.graph_id,
+                                     domain=body.domain, n=body.n, paths=body.paths)
+            except (ValueError, OSError) as e:
+                raise HTTPException(422, str(e)) from None
+            return {"run_id": engine.start_run(first, "batch", begin, paid_approved=body.paid_approved, budget_usd=body.budget_usd)}
         jobs = {"strong_jobs": body.strong_jobs, "weak_jobs": body.weak_jobs}
         if body.demo_jobs:
             from ..taskgen.demo import write_fake_jobs

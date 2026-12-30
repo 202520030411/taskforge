@@ -14,8 +14,8 @@ export interface RunSummary {
   budget_usd: number;
 }
 
-// The seven review points of DESIGN.md section 10.
-export type Stage = "H1" | "H2" | "H3" | "H4" | "H5" | "H6" | "H7";
+// The review points of DESIGN.md section 10.
+export type Stage = "H0" | "H1" | "H2" | "H3" | "H4" | "H5" | "H6" | "H7";
 
 // One item of GET /api/reviews: a review still waiting for a decision.
 export interface Review {
@@ -38,8 +38,22 @@ export interface Pattern {
   evidence: { task: string; strong: string; weak: string }[]; // record ids of the two runs
 }
 
+// One arrow of the workflow graph in the material of an H0 review (material.arrows).
+export interface Arrow {
+  id: string;
+  from: string[]; // the points it starts from
+  action: string;
+  to: string;
+  level: string; // do | judge | define
+  usual_mistake: string;
+  mistake_from: "source" | "inferred";
+  looks_like: string; // what one sees later when the mistake was made
+  quotes: string[]; // "quote [url]"
+}
+
 // Extra data some decisions carry.
 export interface ReviewPayload {
+  drop?: string[]; // H0: ids of the arrows to strike out of the graph
   keep?: string[]; // H1: ids of the patterns to keep; the others are deleted
   files?: Record<string, string>; // H3: path -> new content of the edited file
 }

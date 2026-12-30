@@ -1,0 +1,322 @@
+{
+ "helpers": "rows() { printf '%s\\n' 'order_id,customer_id,status,amount' \"$@\" > /tmp/in.csv; run; }\nrun() { python3 /app/order_totals.py /tmp/in.csv /tmp/out.json; echo \"exit $?\"; show /tmp/out.json; }\nshow() { python3 - \"$1\" <<'PY'\nimport json, sys\nfor k, v in json.load(open(sys.argv[1]), object_pairs_hook=list):\n    print(repr(k), float(v) if type(v) in (int, float) else \"not a number: \" + repr(v))\nPY\n}",
+ "wrong_solutions": [
+  {
+   "id": "input_path_ignored",
+   "quote": "python3 /app/order_totals.py INPUT.csv OUTPUT.json",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "main(sys.argv[1], sys.argv[2])",
+     "new": "main(\"/app/samples/input.csv\", sys.argv[2])"
+    }
+   ],
+   "probe": "rows '1,A,paid,1.00'\n"
+  },
+  {
+   "id": "output_path_ignored",
+   "quote": "python3 /app/order_totals.py INPUT.csv OUTPUT.json",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "main(sys.argv[1], sys.argv[2])",
+     "new": "main(sys.argv[1], \"/app/out.json\")"
+    }
+   ],
+   "probe": "rows '1,A,paid,1.00'\n"
+  },
+  {
+   "id": "comma_crashes",
+   "quote": "may use a comma as a thousands separator",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "row[\"amount\"].replace(\",\", \"\").strip()",
+     "new": "row[\"amount\"].strip()"
+    }
+   ],
+   "probe": "rows '1,A,paid,\"1,234.50\"'\n"
+  },
+  {
+   "id": "only_first_comma_removed",
+   "quote": "may use a comma as a thousands separator",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": ".replace(\",\", \"\").strip()",
+     "new": ".replace(\",\", \"\", 1).strip()"
+    }
+   ],
+   "probe": "rows '1,A,paid,\"1,234,567.50\"'\n"
+  },
+  {
+   "id": "customer_spaces_kept",
+   "quote": "`customer_id` may have spaces around it; ignore them",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "row[\"customer_id\"].strip()",
+     "new": "row[\"customer_id\"]"
+    }
+   ],
+   "probe": "rows '1, A ,paid,1.00' '2,A,paid,2.00'\n"
+  },
+  {
+   "id": "customer_only_leading_spaces",
+   "quote": "`customer_id` may have spaces around it; ignore them",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "row[\"customer_id\"].strip()",
+     "new": "row[\"customer_id\"].lstrip()"
+    }
+   ],
+   "probe": "rows '1,A ,paid,1.00' '2,A,paid,2.00'\n"
+  },
+  {
+   "id": "status_case_cancelled",
+   "quote": "in any letter case",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "if status == \"cancelled\"",
+     "new": "if row[\"status\"].strip() in (\"cancelled\", \"Cancelled\")"
+    }
+   ],
+   "probe": "rows '1,A,CANCELLED,1.00' '2,A,paid,2.00'\n"
+  },
+  {
+   "id": "status_case_refunded",
+   "quote": "in any letter case",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "if status == \"refunded\"",
+     "new": "if row[\"status\"].strip() in (\"refunded\", \"REFUNDED\")"
+    }
+   ],
+   "probe": "rows '1,A,Refunded,1.00' '2,A,paid,5.00'\n"
+  },
+  {
+   "id": "cancelled_counted",
+   "quote": "Ignore `cancelled` rows",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "        if status == \"cancelled\":\n            continue\n",
+     "new": ""
+    }
+   ],
+   "probe": "rows '1,A,cancelled,1.00' '2,A,paid,2.00'\n"
+  },
+  {
+   "id": "refund_ignored",
+   "quote": "A `refunded` row counts as a negative amount",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "if status == \"cancelled\"",
+     "new": "if status in (\"cancelled\", \"refunded\")"
+    }
+   ],
+   "probe": "rows '1,A,refunded,1.00' '2,A,paid,5.00'\n"
+  },
+  {
+   "id": "refund_only_customer_dropped",
+   "quote": "A `refunded` row counts as a negative amount",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "in sorted(totals.items())}",
+     "new": "in sorted(totals.items()) if t > 0}"
+    }
+   ],
+   "probe": "rows '1,A,refunded,1.00' '2,B,paid,5.00'\n"
+  },
+  {
+   "id": "total_zero_dropped",
+   "quote": "maps each `customer_id` to that customer's total",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "in sorted(totals.items())}",
+     "new": "in sorted(totals.items()) if t}"
+    }
+   ],
+   "probe": "rows '1,A,refunded,1.00' '2,A,paid,1.00' '3,B,paid,5.00'\n"
+  },
+  {
+   "id": "stops_at_blank_line",
+   "quote": "Ignore blank lines",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "        rows = [line for line in f if line.strip()]",
+     "new": "        rows = f.read().split(\"\\n\\n\")[0].splitlines()"
+    }
+   ],
+   "probe": "rows '1,A,paid,1.00' '' '2,A,paid,2.00'\n"
+  },
+  {
+   "id": "total_as_text",
+   "quote": "as a number rounded to 2 decimal places",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "{c: float(t.quantize(Decimal(\"0.01\"), rounding=ROUND_HALF_UP)) for",
+     "new": "{c: str(t.quantize(Decimal(\"0.01\"), rounding=ROUND_HALF_UP)) for"
+    }
+   ],
+   "probe": "rows '1,A,paid,1.25'\n"
+  },
+  {
+   "id": "not_rounded",
+   "quote": "rounded to 2 decimal places",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "float(t.quantize(Decimal(\"0.01\"), rounding=ROUND_HALF_UP))",
+     "new": "float(t)"
+    }
+   ],
+   "probe": "rows '1,A,paid,3.333' '2,A,paid,3.333'\n"
+  },
+  {
+   "id": "each_row_rounded",
+   "quote": "that customer's total, as a number rounded to 2 decimal places",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": ".replace(\",\", \"\").strip())\n",
+     "new": ".replace(\",\", \"\").strip()).quantize(Decimal(\"0.01\"))\n"
+    }
+   ],
+   "probe": "rows '1,A,paid,3.333' '2,A,paid,3.333'\n"
+  },
+  {
+   "id": "cut_not_rounded",
+   "quote": "rounded to 2 decimal places",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "from decimal import ROUND_HALF_UP, Decimal",
+     "new": "from decimal import ROUND_DOWN as ROUND_HALF_UP, Decimal"
+    }
+   ],
+   "probe": "rows '1,A,paid,3.339'\n"
+  },
+  {
+   "id": "all_cancelled_listed",
+   "quote": "A customer whose rows are all cancelled must not appear",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "        if status == \"cancelled\":\n            continue\n",
+     "new": "        if status == \"cancelled\":\n            totals.setdefault(row[\"customer_id\"].strip(), Decimal(0))\n            continue\n"
+    }
+   ],
+   "probe": "rows '1,A,cancelled,1.00' '2,B,paid,2.00'\n"
+  },
+  {
+   "id": "keys_in_file_order",
+   "quote": "Write the keys in ascending order",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "in sorted(totals.items())}",
+     "new": "in totals.items()}"
+    }
+   ],
+   "probe": "rows '1,B,paid,1.00' '2,A,paid,2.00'\n"
+  },
+  {
+   "id": "keys_descending",
+   "quote": "Write the keys in ascending order",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "in sorted(totals.items())}",
+     "new": "in sorted(totals.items(), reverse=True)}"
+    }
+   ],
+   "probe": "rows '1,B,paid,1.00' '2,A,paid,2.00'\n"
+  }
+ ],
+ "variants": [
+  {
+   "id": "compact_json",
+   "why": "The instruction does not say how the JSON is spaced.",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "json.dump(out, f, indent=2)",
+     "new": "json.dump(out, f)"
+    }
+   ]
+  },
+  {
+   "id": "no_final_newline",
+   "why": "The instruction does not ask for a newline at the end of the file.",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "        f.write(\"\\n\")\n",
+     "new": ""
+    }
+   ]
+  },
+  {
+   "id": "whole_totals_as_integers",
+   "why": "The instruction asks for a number; 20 and 20.0 are the same number.",
+   "patch": [
+    {
+     "path": "solution/solve.sh",
+     "old": "        json.dump(out, f, indent=2)",
+     "new": "        json.dump({k: int(v) if v == int(v) else v for k, v in out.items()}, f, indent=2)"
+    }
+   ]
+  }
+ ],
+ "unchecked": [
+  {
+   "quote": "`/app/data/` holds order exports from a small online shop.",
+   "why": "Background."
+  },
+  {
+   "quote": "that summarises one export file",
+   "why": "Covered by the rules below it."
+  },
+  {
+   "quote": "A CSV file with a header row and the columns",
+   "why": "Describes the input."
+  },
+  {
+   "quote": "(such values are quoted)",
+   "why": "Describes the input."
+  },
+  {
+   "quote": "`status` is `paid`, `refunded` or `cancelled`",
+   "why": "Describes the input."
+  },
+  {
+   "quote": "`/app/samples/input.csv` and `/app/samples/expected.json` are one input and its correct output.",
+   "why": "Describes the sample."
+  },
+  {
+   "quote": "Your program must work for any file in this format, not only the sample.",
+   "why": "Every probe uses a file of its own."
+  },
+  {
+   "quote": "Write a program `/app/order_totals.py`",
+   "why": "Every probe runs this file."
+  },
+  {
+   "quote": "`amount` is in US dollars",
+   "why": "Describes the input."
+  },
+  {
+   "quote": "A JSON object that",
+   "why": "Every probe reads the output as a JSON object."
+  }
+ ]
+}

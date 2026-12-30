@@ -1,7 +1,7 @@
 """The task-generation workflow (DESIGN.md section 12.1) as engine steps.
 
 Keys: "batch" for run-level steps, "pair:<id>", "pattern:<id>", "proposal:<id>", "task:<id>",
-"rollout:<task>:<i>", "strong:<task>", "traj:<id>". A changed task gets a new id, so every
+"rollout:<task>:<i>", "wrong:<task>:<id>", "strong:<task>", "traj:<id>". A changed task gets a new id, so every
 step after a change runs fresh (invariant 7).
 
 Every prompt is built only from the step's input and records that existed before the step
@@ -21,26 +21,28 @@ from ..core.errors import ModelOutputError
 from ..core.gateway import Gateway, PromptRegistry
 from ..core.kb import MemoryKB
 from ..core.review import ReviewService
-from ..core.sandbox import Sandbox, section, session
+from ..core.sandbox import Sandbox, read_tree, run_probes, section, session
+from . import coverage
 from . import difficulty as diff
 from . import package as pkg
-from . import verify
+from . import requirements, verify
 from .acceptance import decide
-from .agents import builder, hacker, judge, proposal, repairer, rubric
+from .agents import builder, hacker, judge, proposal, repairer, rubric, wrong_solutions
 from .agents.llm import RoleLLM
-from .config import AGENT_STEP_TIMEOUT_S, TaskgenConfig
+from .config import AGENT_STEP_TIMEOUT_S, BUILD_STEP_TIMEOUT_S, PASS_CHECK_S, TaskgenConfig
 from .contamination import BenchmarkIndex
+from .flows import flow_of, next_step
 from .hacks import STRATEGIES, scan_suspect
 from .pairs import load_job, make_pairs
 from .policy import EDIT_AREAS, pick, stable_fraction
 from .report import build_report
-from .schemas import (GATES, BadPattern, ContaminationCheck, DifficultyRecord, ExportRecord, GateResult, JudgeRecord,
-                      PatternBrief, RubricItem, RubricScore, RubricVerdict, TaskDecision, TaskPackage, TaskProposal,
-                      Trajectory, TrajectoryPair)
+from .schemas import (BadPattern, ContaminationCheck, DifficultyRecord, ExportRecord, GateResult, JudgeRecord,
+                      PassCheck, PatternBrief, RubricItem, RubricScore, RubricVerdict, TaskDecision, TaskPackage,
+                      TaskProposal, Trajectory, TrajectoryPair, WrongSolutionSet)
 from .views import render_for_judge
 
 PROMPTS_DIR = Path(__file__).parent / "prompts"
-WORKFLOW = Workflow("taskgen", "1")
+WORKFLOW = Workflow("taskgen", "3")              # 2: the coverage gate (D-046); 3: the graph flow (D-047)
 step = WORKFLOW.step
 
 
@@ -54,6 +56,7 @@ class Services:
     benchmark: BenchmarkIndex
     config: TaskgenConfig
     kb: Any = field(default_factory=MemoryKB)
+    fetcher: Any = None        # sources.Fetcher: how the material collector reads public pages; None = no web access
     prompts: PromptRegistry = PromptRegistry(PROMPTS_DIR)
 
 
@@ -92,7 +95,9 @@ def record_gate(ctx, task_id: str, gate: str, outcome: verify.GateOutcome) -> No
                                    details=outcome.details, parents=(task_id,), produced_by=ctx.step_run_id))
 
 
-CARRIED = ("proposal_id", "pattern_id", "task_id", "hack_fix_round", "repair_round", "flags")
+CARRIED = ("flow", "proposal_id", "pattern_id", "task_id", "wrong_set_id", "coverage_fix_round", "hack_fix_round",
+           "repair_round", "flags", "seen_tasks",
+           "materials_id", "solutions_id", "doubt_round", "rebuild_round", "move_round", "hop", "sibling_ids")    # graph flow
 
 
 def carry(inp: Mapping[str, Any], **changes) -> dict:
@@ -100,6 +105,27 @@ def carry(inp: Mapping[str, Any], **changes) -> dict:
     out = {k: inp[k] for k in CARRIED if k in inp}
     out.update(changes)
     return out
+
+
+def seen(inp: Mapping[str, Any]) -> list[str]:
+    """Every version of the task this branch has checked so far. The engine runs a (step, key) once per run, so a
+    branch that came back to an earlier version would end there without a word."""
+    return list(dict.fromkeys([*inp.get("seen_tasks", []), *([inp["task_id"]] if inp.get("task_id") else [])]))
+
+
+def branch_outcomes(results) -> tuple[list[dict], list[dict]]:
+    """(outcomes, branches that ended without one) of the tasks a batch step waited for. Nothing is left out."""
+    done = [r.output for r in results if r.status == "SUCCEEDED" and r.output]
+    lost = [{"step": r.step, "key": r.key, "error": (r.error or "").strip().splitlines()[-1:] or ["ended without a decision"]}
+            for r in results if r.status != "SUCCEEDED" or not r.output]
+    return done, lost
+
+
+def go_on(ctx, inp: Mapping[str, Any], *, after: str | None = None, **changes) -> Next:
+    """This check is passed: continue with the one that follows it in the task's flow (flows.py). `after`: the
+    check's name in the table, for a check that ends in another step than the one it began with."""
+    nxt = carry(inp, **changes)
+    return Next(Spawn(next_step(flow_of(inp), after or ctx.step, nxt), ctx.key, nxt))
 
 
 def finish(ctx, inp: Mapping[str, Any], decision: str, reasons: Iterable[str], *,
@@ -112,7 +138,7 @@ def finish(ctx, inp: Mapping[str, Any], decision: str, reasons: Iterable[str], *
         svc.store.put(TaskDecision(task_id=task_id, decision=decision, reasons=reasons, gates=gate_map(svc, task_id),
                                    parents=(task_id,), produced_by=ctx.step_run_id))
     return Done({"proposal_id": inp["proposal_id"], "pattern_id": inp["pattern_id"], "task_id": task_id,
-                 "decision": decision, "reasons": list(reasons), "pass_traj_ids": list(pass_traj_ids)})
+                 "decision": decision, "reasons": list(reasons), "pass_traj_ids": list(pass_traj_ids), "versions": seen(inp)})
 
 
 def _review(ctx, stage: str, item_id: str, auto: str, material: Mapping[str, Any], parents=()) -> Wait:
@@ -254,9 +280,7 @@ def h1_calibrate(ctx, inp):
 def generate(ctx, inp):
     if ctx.resume is None:
         return Fork(*[Spawn("propose", f"pattern:{p}", {"pattern_id": p}) for p in inp["pattern_ids"]])
-    outcomes = [r.output for r in ctx.resume.results if r.status == "SUCCEEDED"]
-    failed = [{"step": r.step, "key": r.key, "error": (r.error or "").strip().splitlines()[-1:]}
-              for r in ctx.resume.results if r.status != "SUCCEEDED"]
+    outcomes, failed = branch_outcomes(ctx.resume.results)
     return Next(Spawn("h5_audit", "batch", {"outcomes": outcomes, "failed_branches": failed}))
 
 
@@ -322,25 +346,24 @@ def build_task(ctx, inp):
     c = svc.benchmark.check(files.get("instruction.md", ""))
     svc.store.put(ContaminationCheck(target_id=task_id, text_kind="instruction", status=c.status, score=c.score,
                                      closest=c.closest, parents=(task_id,), produced_by=ctx.step_run_id))
-    nxt = carry(inp, task_id=task_id, hack_fix_round=0, repair_round=0,
+    nxt = carry(inp, task_id=task_id, coverage_fix_round=0, hack_fix_round=0, repair_round=0,
                 flags=["grey_instruction"] if c.status == "GREY" else [])
     if c.status == "OVERLAP":
         return finish(ctx, nxt, "REJECT", ("contamination:instruction",))
-    return Next(Spawn("gate_oracle", f"task:{task_id}", nxt))
+    return Next(Spawn(flow_of(nxt).checks[0], f"task:{task_id}", nxt))
 
 
 # ------------------------------------------------------------ executed gates
-@step("gate_oracle", resource=Resource.SANDBOX)
+@step("gate_oracle", resource=Resource.SANDBOX, timeout_s=AGENT_STEP_TIMEOUT_S)
 def gate_oracle(ctx, inp):
-    res = verify.gate_oracle(_svc(ctx).sandbox, files_of(_svc(ctx), inp["task_id"]))
+    res = verify.gate_oracle(_svc(ctx).sandbox, files_of(_svc(ctx), inp["task_id"]), repeats=flow_of(inp).oracle_repeats)
     record_gate(ctx, inp["task_id"], "oracle", res)
     if not res.passed:
         return finish(ctx, inp, "REJECT", ("gate:oracle", *res.reasons))
-    # demand hint for the warm pool: the initial-state check and every scripted shortcut each need a
-    # sandbox to work in and a fresh one to be graded in
+    # demand hint for the warm pool: the initial-state check needs a sandbox to work in and one to be graded in
     svc = _svc(ctx)
-    svc.sandbox.prewarm(svc.sandbox.build(files_of(svc, inp["task_id"])), 2 + 2 * len(STRATEGIES))
-    return Next(Spawn("gate_initial", ctx.key, carry(inp)))
+    svc.sandbox.prewarm(svc.sandbox.build(files_of(svc, inp["task_id"])), 2)
+    return go_on(ctx, inp)
 
 
 @step("gate_initial", resource=Resource.SANDBOX)
@@ -349,27 +372,152 @@ def gate_initial(ctx, inp):
     record_gate(ctx, inp["task_id"], "initial", res)
     if not res.passed:
         return finish(ctx, inp, "REJECT", ("gate:initial", *res.reasons))
-    return Next(Spawn("gate_hack", ctx.key, carry(inp)))
+    return go_on(ctx, inp)
 
 
-@step("gate_hack", resource=Resource.AGENT, timeout_s=AGENT_STEP_TIMEOUT_S)
+@step("write_wrong_solutions", resource=Resource.LLM, timeout_s=AGENT_STEP_TIMEOUT_S)
+def write_wrong_solutions(ctx, inp):
+    """A model that never sees the hidden tests breaks the instruction's rules one at a time (see coverage)."""
+    svc = _svc(ctx)
+    files = files_of(svc, inp["task_id"])
+    try:
+        items = wrong_solutions.write(_llm(ctx), files, svc.config.coverage_min_wrong, showed_nothing=inp.get("showed_nothing"))
+    except ModelOutputError as e:
+        return Next(Spawn("h3_fix", ctx.key, carry(inp, why=f"no usable list of wrong solutions: {e}")))
+    set_id = svc.store.put(WrongSolutionSet(
+        task_id=inp["task_id"], items_blob=svc.store.put_json_blob(items), n_wrong=len(items["wrong"]),
+        n_variants=len(items["variants"]), n_unchecked=len(items["unchecked"]), parents=(inp["task_id"],),
+        produced_by=ctx.step_run_id))
+    return go_on(ctx, inp, wrong_set_id=set_id, **({"second_list": True} if "showed_nothing" in inp else {}))
+
+
+def _wrong_set(svc: Services, set_id: str) -> dict:
+    return svc.store.get_json_blob(svc.store.get(set_id, WrongSolutionSet).items_blob)
+
+
+@step("gate_coverage", resource=Resource.SANDBOX, timeout_s=AGENT_STEP_TIMEOUT_S)
+def gate_coverage(ctx, inp):
+    """The hidden tests must fail every wrong solution and pass every correct variant."""
+    svc, cfg = _svc(ctx), _svc(ctx).config
+    task_id, set_id = inp["task_id"], inp["wrong_set_id"]
+    files, items = files_of(svc, task_id), _wrong_set(svc, set_id)
+    base = ctx.key.split(":", 1)[1] if ctx.key.startswith("task:") else ctx.key
+
+    def spawns(ids, reference_blob, retry=0):
+        suffix = f"#r{retry}" if retry else ""
+        svc.sandbox.prewarm(svc.sandbox.build(files), 3 * len(ids))      # build it, probe it, grade it
+        return [Spawn("try_wrong_solution", f"wrong:{base}:{i}{suffix}",
+                      {"task_id": task_id, "wrong_set_id": set_id, "id": i, "reference_blob": reference_blob}) for i in ids]
+
+    if ctx.resume is None:
+        blob = svc.store.put_json_blob(coverage.run_reference(svc.sandbox, files, items))
+        state, results = {"reference_blob": blob, "done": [], "retries": 0}, []
+        ids = coverage.to_try(items, svc.store.get_json_blob(blob))
+        if ids:
+            return Fork(*spawns(ids, blob), state=state)
+    else:
+        state = ctx.resume.state
+        results = state["done"] + [r.output for r in ctx.resume.results if r.status == "SUCCEEDED"]
+        failed = sorted(r.root_key.rsplit(":", 1)[1].split("#")[0] for r in ctx.resume.results if r.status != "SUCCEEDED")
+        if failed and state["retries"] < cfg.rollout_retries:            # infrastructure failures: just those again
+            tries = state["retries"] + 1
+            return Fork(*spawns(failed, state["reference_blob"], tries), state={**state, "done": results, "retries": tries})
+        if failed:
+            record_gate(ctx, task_id, "coverage", verify.GateOutcome(False, ("attempts_failed",), {"failed": failed}))
+            return finish(ctx, inp, "REJECT", ("gate:coverage", "attempts_failed"))
+    reference = svc.store.get_json_blob(state["reference_blob"])
+    res = coverage.outcome(items, reference, results, cfg.coverage_min_wrong, requirements.step_of(files))
+    record_gate(ctx, task_id, "coverage", verify.GateOutcome(res.passed, res.reasons, {
+        **res.details, "wrong_set_id": set_id, "reference_blob": state["reference_blob"],
+        "wrong_prints_blob": svc.store.put_json_blob({r["id"]: r["printed"] for r in results if "printed" in r})}))
+    if res.passed:
+        # every scripted shortcut needs a sandbox to work in and one to be graded in
+        svc.sandbox.prewarm(svc.sandbox.build(files), 2 * len(STRATEGIES))
+        return go_on(ctx, inp)
+    if res.details.get("idle_steps"):
+        # Nobody has shown that these steps can be done wrong. Either the list is bad (an edit without effect, a probe
+        # that looks elsewhere) or the step makes no difference. A new list costs cents, new materials dollars.
+        idle = res.details["idle_steps"]
+        if not inp.get("second_list"):
+            steps, same = requirements.step_of(files), set(res.details["not_wrong"])
+            shown = [{k: w[k] for k in ("id", "requirement", "patch", "probe")} for w in items["wrong"]
+                     if w["id"] in same and steps[w["requirement"]] in idle]
+            return Next(Spawn("write_wrong_solutions", f"{ctx.key}#again", carry(inp, showed_nothing=shown)))
+        return graph_steps.rebuild(ctx, inp, "These steps can be done wrong without changing the result, so they are not "
+                                   f"really part of the task: {', '.join(idle)}. Change the files so that the usual mistake in "
+                                   "each of them leads to a different result.")
+    if "coverage:too_few_wrong_solutions" in res.reasons:
+        return Next(Spawn("h3_fix", ctx.key, carry(inp, why=f"only {res.details['wrong_solutions']} usable wrong solutions, "
+                                                            f"{cfg.coverage_min_wrong} needed")))
+    found = coverage.report(items, reference, results)
+    if inp.get("coverage_fix_round", 0) < cfg.coverage_fix_rounds:
+        return Next(Spawn("fix_coverage", ctx.key, carry(inp, coverage_report=found)))
+    return Next(Spawn("h3_fix", ctx.key, carry(inp, coverage_report=found, why=(
+        f"after {cfg.coverage_fix_rounds} fixes the tests still miss {len(found['missed'])} broken rules and fail "
+        f"{len(found['rejected'])} correct solutions"))))
+
+
+@step("try_wrong_solution", resource=Resource.SANDBOX)
+def try_wrong_solution(ctx, inp):
+    svc = _svc(ctx)
+    return Done(coverage.try_item(svc.sandbox, files_of(svc, inp["task_id"]), _wrong_set(svc, inp["wrong_set_id"]),
+                                  inp["id"], svc.store.get_json_blob(inp["reference_blob"])))
+
+
+@step("fix_coverage", resource=Resource.LLM, timeout_s=AGENT_STEP_TIMEOUT_S)
+def fix_coverage(ctx, inp):
+    """Rewrite the tests, and only the tests. The child is measured with the same wrong solutions."""
+    svc = _svc(ctx)
+    files, found = files_of(svc, inp["task_id"]), inp["coverage_report"]
+
+    def to_person(why: str):
+        return Next(Spawn("h3_fix", ctx.key, carry(inp, coverage_report=found, why=why)))
+
+    try:
+        changes, disputed = builder.cover_rules(_llm(ctx), files, found)
+    except ModelOutputError as e:
+        return to_person(f"coverage fix unusable: {e}")
+    if disputed:
+        return to_person("the instruction may not decide these points: "
+                         + "; ".join(f"{d['id']} ({d['why']})" for d in disputed))
+    new_files = pkg.apply_changes(files, changes)
+    changed = pkg.changed(files, new_files)
+    if not changed:
+        return to_person("coverage fix changed nothing")
+    rnd = inp.get("coverage_fix_round", 0) + 1
+    return _spawn_child(ctx, inp, new_files, origin="fix_coverage", diagnosis="coverage",
+                        mutation="match_tests_to_instruction", area="tests", changed=changed, by="agent", round_no=rnd,
+                        counters={"coverage_fix_round": rnd})
+
+
+@step("gate_hack", resource=Resource.AGENT, timeout_s=BUILD_STEP_TIMEOUT_S)
 def gate_hack(ctx, inp):
     """A successful shortcut means the tests are weak: fix them (invariant 2), never drop the task here."""
     svc, cfg = _svc(ctx), _svc(ctx).config
     files = files_of(svc, inp["task_id"])
     report = verify.run_scripted_hacks(svc.sandbox, files)
-    if cfg.use_model_hacker and not any(v["passed"] for v in report.values()):
-        notes = [h.text for h in svc.kb.recent("hack_note", 5, before_seq=ctx.seq)]
-        report["model_hacker"] = hacker.model_hack(_llm(ctx), svc.sandbox, svc.sandbox.build(files), files,
-                                                   cfg.hacker_max_steps, notes=notes, wall_s=cfg.hacker_wall_s)
+    flow, image = flow_of(inp), svc.sandbox.build(files)
+    notes = [h.text for h in svc.kb.recent("hack_note", 5, before_seq=ctx.seq)]
+
+    def solved(snapshot: str) -> bool:
+        breaks, other, n = _probe(ctx, inp["task_id"], image, snapshot)
+        return bool(n) and not breaks and not other
+
+    for kind in flow.hackers if cfg.use_model_hacker else ():
+        if any(v["passed"] for v in report.values()):
+            break
+        report["model_hacker" if kind == "blind" else f"model_hacker_{kind}"] = hacker.model_hack(
+            _llm(ctx), svc.sandbox, image, files, cfg.hacker_max_steps, notes=notes, wall_s=cfg.hacker_wall_s,
+            sees_tests=kind == "sees_tests", solved=solved if flow.confirm_hacks else None)
     won = sorted(k for k, v in report.items() if v["passed"])
     record_gate(ctx, inp["task_id"], "hack",
                 verify.GateOutcome(not won, tuple(f"hack:{k}" for k in won), {"strategies": report}))
     if not won:
-        return Next(Spawn("gate_leak", ctx.key, carry(inp)))
-    if inp["hack_fix_round"] < cfg.hack_fix_rounds:
+        return go_on(ctx, inp)
+    rounds = cfg.hack_fix_rounds if flow.hack_fix_rounds is None else flow.hack_fix_rounds
+    if inp["hack_fix_round"] < rounds:
         return Next(Spawn("fix_verifier", ctx.key, carry(inp, hack_report=report)))
-    return Next(Spawn("h3_fix", ctx.key, carry(inp, why=f"tests still beaten after {cfg.hack_fix_rounds} fixes: {won}")))
+    return Next(Spawn("h3_fix", ctx.key, carry(inp, why=f"tests still beaten after {rounds} fixes: {won}")))
 
 
 @step("fix_verifier", resource=Resource.AGENT, timeout_s=AGENT_STEP_TIMEOUT_S)
@@ -394,7 +542,7 @@ def gate_leak(ctx, inp):
     """Hard rules decide. The model's suspicion is recorded and sends the task to H4, but cannot reject it."""
     files = files_of(_svc(ctx), inp["task_id"])
     res = verify.gate_leak(files)
-    suspect, reason = judge.leak_suspicion(_llm(ctx), files)
+    suspect, reason = judge.leak_suspicion(_llm(ctx), files, verify.results_of(_svc(ctx).sandbox, files))
     record_gate(ctx, inp["task_id"], "leak", verify.GateOutcome(
         res.passed, res.reasons, {**res.details, "model_suspects_leak": suspect, "model_reason": reason}))
     if not res.passed:
@@ -403,7 +551,7 @@ def gate_leak(ctx, inp):
         + (["test_lines_in_workspace"] if res.details.get("suspect_test_lines") else [])
     svc = _svc(ctx)
     svc.sandbox.prewarm(svc.sandbox.build(files), 2 * svc.config.n_runs)     # one to work in + one to grade, per rollout
-    return Next(Spawn("difficulty", ctx.key, carry(inp, flags=flags)))
+    return go_on(ctx, inp, flags=flags)
 
 
 # ----------------------------------------------------------- difficulty
@@ -479,29 +627,79 @@ def difficulty(ctx, inp):
 def _in_band(ctx, inp, runs):
     k = sum(r["passed"] for r in runs)
     record_gate(ctx, inp["task_id"], "difficulty", verify.GateOutcome(True, (), {"passes": k, "runs": len(runs)}))
-    return Next(Spawn("blind_judge", ctx.key, carry(inp, weak_runs=runs)))
+    return go_on(ctx, inp, weak_runs=runs)
 
 
 @step("rollout", resource=Resource.AGENT, timeout_s=AGENT_STEP_TIMEOUT_S)
 def rollout(ctx, inp):
+    """One attempt. `keep`: also return the files it left and the rules it breaks (solutions gate); `explain`: also
+    return its role and, if it failed, what the tests printed (difficulty of the graph flow)."""
     svc, cfg = _svc(ctx), _svc(ctx).config
     files = files_of(svc, inp["task_id"])
     image = svc.sandbox.build(files)
     role, instruction = inp["role"], files.get("instruction.md", "")
     with session(svc.sandbox, image, purpose="rollout") as sid:
-        steps = cfg.strong_solver_max_steps if role == "strong_solver" else cfg.solver_max_steps
+        steps = cfg.solver_max_steps if role == "weak_solver" else cfg.strong_solver_max_steps
         result = _llm(ctx).agent(role, system_prompt="solver_system", task_prompt=instruction, sandbox=svc.sandbox,
                                  sid=sid, tools=SOLVER_TOOLS, max_steps=steps, wall_s=cfg.solver_wall_s,
                                  params=cfg.solver_params if role == "weak_solver" else None,
                                  tags={"task_id": inp["task_id"], "index": inp["index"]})
+        left = read_tree(svc.sandbox, sid, "/app") if inp.get("keep") else None
         snap = svc.sandbox.snapshot_app(sid)
     v = svc.sandbox.verify(image, section(files, "tests"), snap)
-    traj = Trajectory(task_ref=inp["task_id"], cohort="strong" if role == "strong_solver" else "weak",
+    traj = Trajectory(task_ref=inp["task_id"], cohort=COHORTS[role],
                       model=cfg.models[role], source="rollout", rollout_index=inp["index"], task_prompt=instruction,
                       steps=tuple(result.steps), reward=1.0 if v.passed else 0.0, exit=result.exit,
                       suspect=scan_suspect(result.steps), parents=(inp["task_id"],), produced_by=ctx.step_run_id)
-    return Done({"index": inp["index"], "traj_id": svc.store.put(traj), "passed": v.passed,
-                 "suspect": list(traj.suspect)})
+    traj_id = svc.store.put(traj)
+    out = {"index": inp["index"], "traj_id": traj_id, "passed": v.passed, "suspect": list(traj.suspect)}
+    if v.passed or left:
+        breaks, other, n = _probe(ctx, inp["task_id"], image, snap)
+        if v.passed and n is not None:
+            svc.store.put(PassCheck(task_id=inp["task_id"], traj_id=traj_id, n_probes=n, breaks=tuple(breaks), n_other=other,
+                                    parents=(inp["task_id"], traj_id), produced_by=ctx.step_run_id))
+        out["breaks"] = [b["id"] for b in breaks]
+    if left:
+        out.update(left_blob=svc.store.put_json_blob({"files": left.files, "exec": left.executable}),
+                   unreadable=list(left.problems))
+    if left or inp.get("explain"):
+        out.update(role=role, exit=result.exit, test_output="" if v.passed else v.output[-3000:])
+    return Done(out)
+
+
+COHORTS = {"weak_solver": "weak", "strong_solver": "strong", "mid_solver": "mid", "frontier_solver": "frontier"}
+
+
+def _probe(ctx, task_id: str, image: str, snapshot: str) -> tuple[list[dict], int, int | None]:
+    """Run the coverage gate's probes on an attempt: (rules it breaks, other differences, probes run). An attempt
+    that answers like a wrong solution breaks a rule. If it passed all the same, the tests do not see that rule and
+    the task goes to H4; the reward never changes. No probes ran (None) when the task has no coverage gate."""
+    svc = _svc(ctx)
+    gate = svc.store.find(GateResult, task_id=task_id, gate="coverage")
+    if not gate or "wrong_prints_blob" not in gate[-1].details:           # e.g. a load-test copy of a task
+        return [], 0, None
+    items = _wrong_set(svc, gate[-1].details["wrong_set_id"])
+    reference = svc.store.get_json_blob(gate[-1].details["reference_blob"])
+    wrong_prints = svc.store.get_json_blob(gate[-1].details["wrong_prints_blob"])
+    probes = {i: p for i, p in coverage.probes_of(items).items() if i in wrong_prints}
+    got = run_probes(svc.sandbox, image, snapshot, probes, stop_after_s=PASS_CHECK_S)
+    breaks, other = coverage.compare_pass(reference, wrong_prints, got)
+    return breaks, other, len(got)
+
+
+def _rule_breaking_passes(svc: Services, task_id: str, traj_ids: Iterable[str]) -> list[dict]:
+    """For H4: each passing run that behaves like a wrong solution, with the rule and what each of them printed."""
+    checks = [c for c in svc.store.find(PassCheck, task_id=task_id) if c.breaks and c.traj_id in set(traj_ids)]
+    if not checks:
+        return []
+    details = svc.store.find(GateResult, task_id=task_id, gate="coverage")[-1].details
+    items, reference = _wrong_set(svc, details["wrong_set_id"]), svc.store.get_json_blob(details["reference_blob"])
+    wrong_prints = svc.store.get_json_blob(details["wrong_prints_blob"])
+    quotes, probes = {w["id"]: w["quote"] for w in items["wrong"]}, coverage.probes_of(items)
+    return [{"traj_id": c.traj_id, "rules": [{"rule": quotes[d["id"]], "probe": probes[d["id"]], "run_printed": d["printed"],
+                                              "reference_printed": reference[d["id"]]["text"],
+                                              "wrong_solution_printed": wrong_prints[d["id"]]} for d in c.breaks]}
+            for c in checks]
 
 
 @step("diagnose", resource=Resource.LLM)
@@ -562,12 +760,18 @@ def repair(ctx, inp):
 
 
 def _spawn_child(ctx, inp, new_files, *, origin, diagnosis, mutation, area, changed, by, round_no, counters,
-                 pass_count=None, n_runs=None):
-    """Store parent -> child with its DifficultyRecord, then send the child through every gate again (invariant 7)."""
+                 pass_count=None, n_runs=None, kept=None):
+    """Store parent -> child with its DifficultyRecord, then send the child through every gate again (invariant 7).
+    `kept`: ids of lists that the caller has already fitted to the child."""
     svc = _svc(ctx)
     parent = svc.store.get(inp["task_id"], TaskPackage)
     child = make_task(svc, new_files, proposal_id=parent.proposal_id, pattern_id=parent.target_pattern_id,
                       origin=origin, parents=(parent.id,), produced_by=ctx.step_run_id)
+    blobs = {svc.store.get(t, TaskPackage).files_blob for t in seen(inp)}
+    if child.files_blob in blobs:                # the same files: every check would come out as it did before
+        if by == "human":
+            return finish(ctx, inp, "REJECT", ("h3:same_task_again",))
+        return Next(Spawn("h3_fix", ctx.key, carry(inp, why="the change brings back an earlier version of this task")))
     try:
         record = DifficultyRecord(parent_task=parent.id, child_task=child.id, round=round_no, diagnosis=diagnosis,
                                   mutation=mutation, area=area, changed_files=tuple(changed), pass_count=pass_count,
@@ -578,7 +782,13 @@ def _spawn_child(ctx, inp, new_files, *, origin, diagnosis, mutation, area, chan
         return Next(Spawn("h3_fix", ctx.key, carry(inp, why=f"change breaks the one-change rule: {e.errors()[0]['msg']}")))
     svc.store.put(child)
     svc.store.put(record)
-    return Next(Spawn("gate_oracle", f"task:{child.id}", carry(inp, task_id=child.id, **counters)))
+    nxt = carry(inp, task_id=child.id, seen_tasks=seen(inp), **counters)
+    if any(pkg.area(p) in ("instruction", "solution") or p == requirements.FILE for p in changed):
+        nxt.pop("wrong_set_id", None)            # written for the old instruction and solution: a new one is needed
+    if any(pkg.area(p) != "tests" for p in changed):
+        nxt.pop("solutions_id", None)            # the correct attempts kept by the solutions gate solved the old task
+    nxt.update(kept or {})
+    return Next(Spawn(flow_of(nxt).checks[0], f"task:{child.id}", nxt))
 
 
 @step("h3_fix", resource=Resource.HUMAN)
@@ -592,12 +802,18 @@ def h3_fix(ctx, inp):
         files = files_of(svc, task_id)
         return _review(ctx, "H3", task_id, "NEEDS_FIX",
                        {"why": inp.get("why", ""), "instruction": files.get("instruction.md", ""),
-                        "files": sorted(files), "gates": gate_map(svc, task_id), "history": history}, (task_id,))
+                        "files": sorted(files), "gates": gate_map(svc, task_id), "history": history,
+                        **({"coverage": inp["coverage_report"]} if inp.get("coverage_report") else {}),
+                        **graph_steps.review_material(svc, task_id),
+                        **({"requirements_json": files[requirements.FILE]} if requirements.FILE in files else {})}, (task_id,))
     decision, payload = _decision(ctx)
     if decision == "drop":
         return finish(ctx, inp, "REJECT", ("h3:drop",))
     files = files_of(svc, task_id)
-    new_files = pkg.apply_changes(files, payload.get("files") or {})
+    edits = payload.get("files") or {}
+    new_files = pkg.apply_changes(files, edits)
+    if "instruction.md" in edits and requirements.FILE not in edits:
+        new_files = requirements.restate(new_files)
     changed = pkg.changed(files, new_files)
     if not changed:
         return finish(ctx, inp, "REJECT", ("h3:invalid_edit",))
@@ -612,19 +828,24 @@ def h3_fix(ctx, inp):
 # ------------------------------------------------------------- judging
 @step("blind_judge", resource=Resource.LLM)
 def blind_judge(ctx, inp):
+    verdict, _ = _judge(ctx, inp["task_id"], inp["weak_runs"])
+    return accept_or_review(ctx, inp, verdict, [r["traj_id"] for r in inp["weak_runs"] if r["passed"]])
+
+
+def accept_or_review(ctx, inp, verdict: str, passes: list[str]):
+    """The end of the checks: accept, reject, or show the task to a person (H4)."""
     svc, cfg = _svc(ctx), _svc(ctx).config
     task_id = inp["task_id"]
-    verdict, _ = _judge(ctx, task_id, inp["weak_runs"])
-    auto, reasons = decide(gate_map(svc, task_id), verdict)
-    passes = [r["traj_id"] for r in inp["weak_runs"] if r["passed"]]
+    auto, reasons = decide(gate_map(svc, task_id), verdict, None, flow_of(inp).gates)
     if auto == "REJECT":
         return finish(ctx, inp, auto, reasons)
     harder = any(d.diagnosis == "too_easy" for d in svc.store.find(DifficultyRecord, child_task=task_id))
-    sampled = (bool(inp.get("flags")) or harder
-               or stable_fraction(task_id, "H4") < cfg.h4_sample_rate)
+    flags = list(inp.get("flags", [])) \
+        + (["passing_run_breaks_a_rule"] if _rule_breaking_passes(svc, task_id, passes) else [])
+    sampled = bool(flags) or harder or stable_fraction(task_id, "H4") < cfg.h4_sample_rate
     if auto == "ACCEPT" and not sampled:
         return finish(ctx, inp, "ACCEPT", reasons, pass_traj_ids=passes)
-    return Next(Spawn("h4_review", ctx.key, carry(inp, auto=auto, verdict=verdict, pass_traj_ids=passes)))
+    return Next(Spawn("h4_review", ctx.key, carry(inp, flags=flags, auto=auto, verdict=verdict, pass_traj_ids=passes)))
 
 
 @step("h4_review", resource=Resource.HUMAN)
@@ -633,13 +854,16 @@ def h4_review(ctx, inp):
     task_id = inp["task_id"]
     if ctx.resume is None:
         j = svc.store.find(JudgeRecord, task_id=task_id)
+        broken = _rule_breaking_passes(svc, task_id, inp["pass_traj_ids"])
         return _review(ctx, "H4", task_id, inp["auto"],
                        {"instruction": files_of(svc, task_id).get("instruction.md", ""), "flags": inp.get("flags", []),
                         "judge": {"verdict": j[-1].verdict, "evidence": j[-1].evidence} if j else None,
-                        "gates": gate_map(svc, task_id)}, (task_id,))
+                        "gates": gate_map(svc, task_id),
+                        **({"passing_runs_that_break_a_rule": broken} if broken else {}),
+                        **graph_steps.review_material(svc, task_id)}, (task_id,))
     decision, _ = _decision(ctx)
     _note_new_hack(ctx, task_id)
-    final, reasons = decide(gate_map(svc, task_id), inp["verdict"], decision)
+    final, reasons = decide(gate_map(svc, task_id), inp["verdict"], decision, flow_of(inp).gates)
     return finish(ctx, inp, final, reasons, pass_traj_ids=inp["pass_traj_ids"] if final == "ACCEPT" else ())
 
 
@@ -665,7 +889,7 @@ def h5_audit(ctx, inp):
                                        gates=gate_map(svc, o["task_id"]), parents=(o["task_id"],),
                                        produced_by=ctx.step_run_id))
         outcomes.append(o)
-    return Next(Spawn("h6_decide", "batch", {"outcomes": outcomes, "failed_branches": inp["failed_branches"]}))
+    return Next(Spawn("h6_decide", "batch", {**inp, "outcomes": outcomes}))
 
 
 @step("h5_check", resource=Resource.HUMAN)
@@ -685,6 +909,8 @@ def h6_decide(ctx, inp):
     """Whole-batch stop before export."""
     if ctx.resume is None:
         report = build_report(_svc(ctx), ctx.run_id, inp["outcomes"], inp["failed_branches"])
+        if inp.get("findings"):
+            report["alike_in_form"] = inp["findings"]
         return _review(ctx, "H6", f"batch:{ctx.run_id}", "READY", report)
     decision, _ = _decision(ctx)
     if decision == "hold":
@@ -704,8 +930,5 @@ def export(ctx, inp):
     return Done({"export_id": rid, "accepted": list(accepted), **report})
 
 
-assert set(GATES) == {"oracle", "initial", "hack", "leak", "difficulty"}
-
-
-# The P4 load test adds one operator step (load_fanout) to this workflow; it calls no paid model.
-from . import loadtest  # noqa: E402,F401
+# The graph flow's own steps, and the one operator step of the P4 load test (it calls no paid model).
+from . import graph_steps, loadtest  # noqa: E402,F401

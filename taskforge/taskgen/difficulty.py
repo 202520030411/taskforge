@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Literal, Sequence
 
+from .flows import AcceptRule
+
 
 def in_band(k: int, n: int, low: int = 1) -> bool:
     """1 <= k <= n-1: the weak model sometimes succeeds and sometimes fails."""
@@ -39,3 +41,15 @@ def diagnose_all_fail(strong_passed: bool, judge_verdict: str) -> Literal["broke
     if strong_passed and judge_verdict == "reasonable":
         return "truly_hard"
     return "unclear"
+
+
+def against_rule(rule: AcceptRule, passes: int, counted: int) -> Literal["in_band", "too_easy", "too_hard", "unmeasured"]:
+    """A flow's accept rule. `counted`: the attempts that say something about the model: the honest passes and the
+    failures that were the model's own fault."""
+    if counted == 0:
+        return "unmeasured"
+    if rule.use == "eval":
+        return "in_band" if passes / counted <= rule.max_rate else "too_easy"
+    if in_band(passes, counted, rule.low):
+        return "in_band"
+    return "too_easy" if passes > counted - rule.low else "too_hard"

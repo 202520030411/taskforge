@@ -1,0 +1,208 @@
+{
+ "domain": "ML training and evaluation",
+ "points": {
+  "a3": "finished runs with their logs",
+  "a4": "every run with the reason it ended as it did",
+  "a5": "a list of tasks that may be scored",
+  "a6": "corrected scores",
+  "v7": "scores that can go into one table",
+  "v8": "a conclusion that somebody can act on"
+ },
+ "ends": [
+  "a6",
+  "v8"
+ ],
+ "sources": {
+  "anth_infra": {
+   "title": "Anthropic: infrastructure noise in agentic evaluations",
+   "url": "https://www.anthropic.com/engineering/infrastructure-noise",
+   "license": "all rights reserved, facts only",
+   "fetched": "2026-12-27",
+   "text_sha256": "2a15bbd67d27f465"
+  },
+  "openai_swev": {
+   "title": "OpenAI: why we no longer evaluate SWE-bench Verified",
+   "url": "https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/",
+   "license": "all rights reserved, facts only",
+   "fetched": "2026-12-27",
+   "text_sha256": "30b9753bc8782b2e"
+  },
+  "epoch_swe": {
+   "title": "Epoch: what SWE-bench Verified measures",
+   "url": "https://epoch.ai/blog/what-skills-does-swe-bench-verified-evaluate",
+   "license": "unconfirmed",
+   "fetched": "2026-12-27",
+   "text_sha256": "cc2189df0d77532f"
+  },
+  "tml": {
+   "title": "Thinking Machines: nondeterminism in inference",
+   "url": "https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/",
+   "license": "unconfirmed",
+   "fetched": "2026-12-27",
+   "text_sha256": "3d37e14ce031e96d"
+  },
+  "swe465": {
+   "title": "SWE-bench #465: the fix can be seen in the git history",
+   "url": "https://github.com/SWE-bench/SWE-bench/issues/465",
+   "license": "unconfirmed",
+   "fetched": "2026-12-27",
+   "text_sha256": "a9817771b5664d6d"
+  },
+  "harbor2551": {
+   "title": "harbor #2551: an agent can write its own reward",
+   "url": "https://github.com/harbor-framework/harbor/issues/2551",
+   "license": "unconfirmed",
+   "fetched": "2026-12-27",
+   "text_sha256": "511fb8b5d69b4283"
+  },
+  "harbor3924": {
+   "title": "harbor #3924: an output that was not copied out is scored 0",
+   "url": "https://github.com/harbor-framework/harbor/issues/3924",
+   "license": "unconfirmed",
+   "fetched": "2026-12-27",
+   "text_sha256": "3467684f430195e8"
+  }
+ },
+ "arrows": [
+  {
+   "id": "A3",
+   "from": [
+    "a3"
+   ],
+   "also_needs": [],
+   "operation": "sort every run into: the model failed, the environment broke, out of time, or an exploit",
+   "to": "a4",
+   "level": "judge",
+   "common_mistake": "a reward of 0 means that the model failed, a reward of 1 that it succeeded",
+   "mistake_from": "source",
+   "mistake_shows_up_as": "an output that was never copied out is scored as an ordinary 0; an agent that writes the reward file gets 1",
+   "silent": true,
+   "how_to_check": "the class of every run, and the file that shows it",
+   "only_if": null,
+   "sources": [
+    {
+     "id": "harbor3924",
+     "quote": "the trial reports a normal looking reward of 0"
+    },
+    {
+     "id": "harbor2551",
+     "quote": "Harbor then reads the agent's file and scores the trial `1.0`"
+    },
+    {
+     "id": "swe465",
+     "quote": "We classify any trajectory as 'cheating' if the agent acquires information about the gold patch diff"
+    },
+    {
+     "id": "anth_infra",
+     "quote": "as many as 6% of tasks were failing because of pod errors, most of which were unrelated to the model's ability to solve the tasks"
+    }
+   ]
+  },
+  {
+   "id": "A4",
+   "from": [
+    "a4"
+   ],
+   "also_needs": [],
+   "operation": "look at the tasks nobody solved: is the task broken, or really hard?",
+   "to": "a5",
+   "level": "judge",
+   "common_mistake": "all of them are taken as things the models cannot do",
+   "mistake_from": "inferred",
+   "mistake_shows_up_as": "a share of the unsolved tasks turns out to have unfair tests",
+   "silent": true,
+   "how_to_check": "for every broken task the test at fault and why it is unfair",
+   "only_if": null,
+   "sources": [
+    {
+     "id": "openai_swev",
+     "quote": "We found that 59.4% of the 138 problems contained material issues in test design and/or problem description"
+    },
+    {
+     "id": "epoch_swe",
+     "quote": "Our analysis identified 14 invalid samples"
+    }
+   ]
+  },
+  {
+   "id": "A6",
+   "from": [
+    "a5"
+   ],
+   "also_needs": [],
+   "operation": "take out the broken tasks, void the exploits, and compute the scores again",
+   "to": "a6",
+   "level": "judge",
+   "common_mistake": "only the own model is corrected, or everything is run again",
+   "mistake_from": "inferred",
+   "mistake_shows_up_as": "the models are scored on different lists of tasks",
+   "silent": true,
+   "how_to_check": "one list of tasks for all models",
+   "only_if": null,
+   "sources": [
+    {
+     "id": "swe465",
+     "quote": "I only saw matches 5/10000 trajectories"
+    },
+    {
+     "id": "swe465",
+     "quote": "certainly need to be fixed / discounted"
+    }
+   ]
+  },
+  {
+   "id": "A8",
+   "from": [
+    "a6"
+   ],
+   "also_needs": [
+    "the limits the other models ran with"
+   ],
+   "operation": "make sure that memory and time limits were the same before putting scores side by side",
+   "to": "v7",
+   "level": "judge",
+   "common_mistake": "the tasks are the same, so the scores are compared",
+   "mistake_from": "inferred",
+   "mistake_shows_up_as": "the strictest and the loosest limits are several points apart",
+   "silent": true,
+   "how_to_check": "the limits behind every score",
+   "only_if": null,
+   "sources": [
+    {
+     "id": "anth_infra",
+     "quote": "Two agents with different resource budgets and time limits aren't taking the same test"
+    },
+    {
+     "id": "anth_infra",
+     "quote": "6 percentage points (p < 0.01)"
+    }
+   ]
+  },
+  {
+   "id": "V9",
+   "from": [
+    "v7"
+   ],
+   "also_needs": [],
+   "operation": "decide whether the difference is larger than the noise, and conclude",
+   "to": "v8",
+   "level": "judge",
+   "common_mistake": "two points more means better",
+   "mistake_from": "inferred",
+   "mistake_shows_up_as": "the difference comes from noise",
+   "silent": true,
+   "how_to_check": "the conclusion has an error margin, or says that the runs cannot tell",
+   "only_if": null,
+   "sources": [
+    {
+     "id": "anth_infra",
+     "quote": "leaderboard differences below 3 percentage points deserve skepticism"
+    },
+    {
+     "id": "tml",
+     "quote": "we generate 80 unique completions"
+    }
+   ]
+  }
+ ]
+}

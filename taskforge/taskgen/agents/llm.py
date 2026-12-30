@@ -11,6 +11,7 @@ from ...core.errors import ModelOutputError
 from ...core.gateway import Gateway, ModelRequest, PromptRegistry, ToolSpec
 from ...core.sandbox import Sandbox
 from ...core.scope import CallScope
+from ...core.tools.registry import DEFAULT_REGISTRY, ToolRegistry
 
 _FENCE = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.S)
 
@@ -66,10 +67,12 @@ class RoleLLM:
 
     def agent(self, role: str, *, system_prompt: str, task_prompt: str, sandbox: Sandbox, sid: str,
               tools: tuple[ToolSpec, ...], max_steps: int, wall_s: float = 1800.0,
-              params: Mapping | None = None, tags: Mapping | None = None) -> AgentResult:
+              params: Mapping | None = None, tags: Mapping | None = None,
+              registry: ToolRegistry = DEFAULT_REGISTRY) -> AgentResult:
         system, version = self.prompts.render(system_prompt)
         merged = {**self.role_params.get(role, {}), **dict(params or {})}
         return run_agent(gateway=self.gateway, next_scope=self.next_scope, role=role, model=self.models[role],
                          system=system, task_prompt=task_prompt, sandbox=sandbox, sid=sid,
                          budget=AgentBudget(max_steps=max_steps, wall_s=wall_s), tools=tools, params=merged,
-                         tags=tags, prompt_version=version, max_tokens=self.max_tokens.get(role, 16000))
+                         tags=tags, prompt_version=version, max_tokens=self.max_tokens.get(role, 16000),
+                         registry=registry)

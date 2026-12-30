@@ -11,7 +11,7 @@ from taskforge.taskgen.schemas import (BadPattern, DifficultyRecord, GateResult,
                                        TaskProposal, Trajectory, TrajectoryPair)
 from taskforge.taskgen.views import JudgeView, render_for_judge
 
-ALL_PASS = {g: True for g in ("oracle", "initial", "hack", "leak", "difficulty")}
+ALL_PASS = {g: True for g in ("oracle", "initial", "coverage", "hack", "leak", "difficulty")}
 
 
 # 1 ----------------------------------------------------------------------------------

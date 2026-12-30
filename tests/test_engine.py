@@ -1,4 +1,6 @@
 """The engine's rules (DESIGN.md section 4). Every test runs on the in-memory engine and on Postgres."""
+import pytest
+
 from taskforge.core.engine import Done, Fork, Next, Resource, Spawn, StepStatus, Wait, Workflow
 from taskforge.core.errors import Retryable, WorkerCrash
 
@@ -285,6 +287,52 @@ def test_operator_can_rerun_a_finished_branch_while_its_parent_waits(make_engine
     eng.signal(run, "later")
     eng.run_until_idle(run)
     assert eng.get(run, "parent", "batch").output == [["a", "ok"], ["g#retry1", "good result"], ["s", "late"]]
-    import pytest
     with pytest.raises(ValueError):           # the parent has moved on now
         eng.reopen_branch(run, "gate", "g#retry1", "g#retry2")
+
+
+def test_a_branch_goes_back_to_a_step_it_has_finished(make_engine):
+    """The code of a finished step was corrected: the branch runs again from there, and what came after it is kept
+    under other keys. The other branches and the waiting parent do not notice."""
+    wf = Workflow("t", "1")
+    runs, fixed = [], {"now": False}
+
+    @wf.step()
+    def parent(ctx, inp):
+        if ctx.resume is None:
+            return Fork(Spawn("first", "a", {"n": 1}), Spawn("first", "b", {"n": 2}))
+        return Done(sorted((r.root_key, r.step, r.output) for r in ctx.resume.results))
+
+    @wf.step()
+    def first(ctx, inp):
+        runs.append(("first", ctx.key))
+        return Next(Spawn("second", ctx.key, inp))
+
+    @wf.step()
+    def second(ctx, inp):
+        if ctx.resume is None:
+            runs.append(("second", ctx.key))
+            return Fork(*[Spawn("leaf", f"{ctx.key}:{i}", inp) for i in range(2)])
+        return Done([r.output for r in ctx.resume.results])
+
+    @wf.step()
+    def leaf(ctx, inp):
+        return Done("good") if fixed["now"] else Wait(f"never:{ctx.key}")
+
+    eng = make_engine(wf)
+    run = eng.start_run("parent")
+    eng.run_until_idle(run)
+    with pytest.raises(ValueError, match="not a finished step"):
+        eng.go_back(run, "second", "a")
+    fixed["now"] = True
+    assert eng.go_back(run, "first", "a") == ["second[a]", "leaf[a:0]", "leaf[a:1]"]
+    eng.run_until_idle(run)
+    assert runs.count(("first", "a")) == 2 and runs.count(("second", "a")) == 2 and runs.count(("first", "b")) == 1
+    assert eng.get(run, "second", "a").output == ["good", "good"] and eng.get(run, "parent", "batch").status == StepStatus.WAITING
+    assert [eng.get(run, *k).status for k in (("second", "a~1"), ("leaf", "a:0~1"))] == [StepStatus.CANCELLED] * 2
+    with pytest.raises(ValueError, match="0 open ends"):                     # this branch has ended by now
+        eng.go_back(run, "first", "a")
+    assert eng.go_back(run, "first", "b") == ["second[b]", "leaf[b:0]", "leaf[b:1]"]
+    eng.run_until_idle(run)
+    assert eng.get(run, "parent", "batch").output == [["a", "second", ["good", "good"]], ["b", "second", ["good", "good"]]]
+    assert eng.summary(run)["finished"]

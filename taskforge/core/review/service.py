@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from ..hashing import content_hash
 from ..store import Record
@@ -59,6 +59,9 @@ class ReviewPolicy:
         self.agrees = agrees
 
 
+WITHDRAWN = "withdrawn"        # in place of the record of a decision
+
+
 class ReviewRefused(Exception):
     """The item may not be shown to a person (for example: a gate already rejected it)."""
 
@@ -79,7 +82,8 @@ class ReviewService:
 
     # -- storage (overridden by PgReviewService) ----------------------------------
     def _create(self, item: PendingReview) -> None:
-        self._items.setdefault(item.review_id, item)
+        if item.review_id not in self._items or self._items[item.review_id].record_id == WITHDRAWN:
+            self._items[item.review_id] = item
 
     def get_item(self, review_id: str) -> PendingReview:
         return self._items[review_id]
@@ -96,6 +100,9 @@ class ReviewService:
             self.signal(item.run_id, self.signal_name(item.review_id), {**signal_payload, "record_id": record_id})
         return record_id
 
+    def _close(self, review_id: str) -> None:
+        self._items[review_id].record_id = WITHDRAWN
+
     # -- behaviour shared by both backends -----------------------------------------
     def open(self, run_id: str, stage: str, item_id: str, auto_decision: str, material: Mapping[str, Any],
              parents: tuple[str, ...] = ()) -> str:
@@ -111,6 +118,15 @@ class ReviewService:
 
     def pending(self, run_id: str | None = None, stage: str | None = None) -> list[PendingReview]:
         return [r for r in self.all_items(run_id) if r.record_id is None and (stage is None or r.stage == stage)]
+
+    def withdraw(self, run_id: str, waiting: Iterable[str]) -> list[str]:
+        """Close the open reviews of a run that no step waits for any more, because its branch went back to an earlier
+        step. `waiting`: the signals the run's steps wait for."""
+        still = set(waiting)
+        gone = [r for r in self.pending(run_id) if self.signal_name(r.review_id) not in still]
+        for r in gone:
+            self._close(r.review_id)
+        return [r.review_id for r in gone]
 
     def submit(self, review_id: str, decision: str, reason_code: str, *, reviewer: str = "owner",
                minutes_spent: float = 0.0, notes: str = "", payload: Mapping[str, Any] | None = None) -> ReviewRecord:
@@ -195,9 +211,10 @@ class PgReviewService(ReviewService):
         from psycopg.types.json import Jsonb
         with self.db.tx() as c:
             c.execute("INSERT INTO reviews (review_id, run_id, stage, item_id, auto_decision, allowed, reason_codes, "
-                      "material, parents) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (review_id) DO NOTHING",
+                      "material, parents) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (review_id) DO UPDATE SET "
+                      "record_id = NULL, decided_at = NULL, material = EXCLUDED.material WHERE reviews.record_id = %s",
                       (item.review_id, item.run_id, item.stage, item.item_id, item.auto_decision, list(item.allowed),
-                       list(item.reason_codes), Jsonb(item.material), list(item.parents)))
+                       list(item.reason_codes), Jsonb(item.material), list(item.parents), WITHDRAWN))
 
     def get_item(self, review_id: str) -> PendingReview:
         with self.db.tx() as c:
@@ -211,6 +228,10 @@ class PgReviewService(ReviewService):
             rows = c.execute("SELECT * FROM reviews WHERE (%(r)s::text IS NULL OR run_id = %(r)s) ORDER BY seq",
                              {"r": run_id}).fetchall()
         return [self._item(r) for r in rows]
+
+    def _close(self, review_id: str) -> None:
+        with self.db.tx() as c:
+            c.execute("UPDATE reviews SET record_id = %s, decided_at = now() WHERE review_id = %s AND record_id IS NULL", (WITHDRAWN, review_id))
 
     def _decide(self, item: PendingReview, record: ReviewRecord, signal_payload: dict) -> str:
         """One transaction: the decision record, the review marked decided, and the signal that wakes the step."""

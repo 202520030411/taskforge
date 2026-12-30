@@ -60,8 +60,11 @@ def test_stated_edge_cases():
         "2006,C13,CANCELLED,99.00\n"
         "2007,C14,paid,0.10\n"
         "2008,C14,paid,0.20\n"
+        "2009,C15,paid,\"1,234,567.50\"\n"
+        "2010,C16,paid,5.00\n"
+        "2011,C16,refunded,5.00\n"
     )
-    check(run(text), {"C10": 2000.0, "C12": 6.67, "C14": 0.3})
+    check(run(text), {"C10": 2000.0, "C12": 6.67, "C14": 0.3, "C15": 1234567.5, "C16": 0.0})
 
 
 def test_generated_file():

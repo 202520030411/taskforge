@@ -3,7 +3,7 @@ import { listReviews } from "./api";
 import ReviewForm from "./ReviewForm";
 import type { Review } from "./types";
 
-// GET /api/reviews grouped by review point (H1 ... H7). Opening one shows ReviewForm in place of the list.
+// GET /api/reviews grouped by review point (H0 ... H7). Opening one shows ReviewForm in place of the list.
 export default function ReviewQueue() {
   const [reviews, setReviews] = useState<Review[] | null>(null); // null until the first answer
   const [error, setError] = useState<string | null>(null);

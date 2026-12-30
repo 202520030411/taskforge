@@ -236,3 +236,69 @@ def test_too_many_requests_makes_the_step_wait_without_using_up_attempts():
         gw.complete(CallScope("r", "s", "k", 2), "x", ModelRequest(model="p/m", messages=()))
     assert e.value.consume_attempt is True                  # other faults still count, so a dead provider ends
 
+
+
+# ------------------------------------------------------------------ open models that think
+def deepseek(handler):
+    from taskforge.core.gateway import Route
+    return OpenRouterProvider("key", host="siliconflow/fp8", price_in=0.07, price_out=0.28, transport=httpx.MockTransport(handler),
+                              routes={"deepseek/v4": Route("deepinfra/fp8", 0.1, 0.3, thinks=True)})
+
+
+def test_every_model_has_its_own_host_and_gets_its_own_thinking_back():
+    sent = []
+    thought = [{"type": "reasoning.text", "text": "first look at the files", "index": 0}]
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        name, args = ("run_shell", '{"command": "ls /app"}') if len(sent) == 1 else ("finish", "{}")
+        return httpx.Response(200, json={"provider": "DeepInfra", "model": "deepseek/v4", "choices": [{"finish_reason": "tool_calls", "message": {
+            "content": "", "reasoning_details": thought, "tool_calls": [{"id": f"c{len(sent)}", "type": "function", "function": {"name": name, "arguments": args}}]}}],
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 100, "cost": 0.0001, "prompt_tokens_details": {"cached_tokens": 800}}})
+
+    class Budget:
+        def reserve(self, scope, est): return None
+        def settle(self, token, actual): pass
+    gw = Gateway({"openrouter": deepseek(handler)}, budget=Budget())
+    sb = FakeSandbox()
+    sid = sb.create(sb.build({"environment/app/a.txt": "hello"}), purpose="rollout")
+    n = iter(range(1, 99))
+    res = run_agent(gateway=gw, next_scope=lambda: CallScope("r", "s", "k", next(n)), role="test_writer", model="openrouter/deepseek/v4",
+                    system="sys", task_prompt="do it", sandbox=sb, sid=sid, tools=SOLVER_TOOLS, params={"effort": "medium", "cache": True})
+    assert res.exit == "finished" and len(sent) == 2
+    assert sent[0]["provider"] == {"order": ["deepinfra/fp8"], "allow_fallbacks": False} and sent[0]["reasoning"] == {"effort": "medium"}
+    assert "cache" not in sent[0] and sent[1]["messages"][2]["reasoning_details"] == thought      # exactly as received
+    assert not any("first look" in s.message for s in res.steps)          # a judge of the attempt never reads the thinking
+
+
+def test_a_reply_that_was_only_thinking_is_asked_for_again_and_still_paid():
+    def handler(request):
+        handler.n += 1
+        text = "" if handler.n == 1 else "ok"
+        return httpx.Response(200, json={"choices": [{"finish_reason": "length" if not text else "stop", "message": {"content": text}}],
+                                         "usage": {"prompt_tokens": 10, "completion_tokens": 10, "cost": 0.25}})
+    handler.n = 0
+    settled = []
+
+    class Budget:
+        def reserve(self, scope, est): return None
+        def settle(self, token, actual): settled.append(actual)
+    ask = ModelRequest(model="openrouter/deepseek/v4", messages=({"role": "user", "content": "x"},))
+    gw = Gateway({"openrouter": deepseek(handler)}, budget=Budget(), sleep=lambda s: None)
+    assert gw.complete(CallScope("r", "s", "k", 1), "x", ask).text == "ok"
+    assert settled == [0.5] and gw.spent("r") == 0.5 and gw.double_charges() == 0
+
+    from taskforge.core.errors import Retryable
+    gw = Gateway({"openrouter": deepseek(lambda req: httpx.Response(200, json={"choices": [{"finish_reason": "length", "message": {"content": ""}}],
+                                                                               "usage": {"cost": 0.25}}))}, budget=Budget(), sleep=lambda s: None)
+    with pytest.raises(Retryable):
+        gw.complete(CallScope("r", "s", "k", 2), "x", ask)
+    assert settled == [0.5, 0.75]
+
+
+def test_a_reply_of_blank_lines_is_asked_for_again():
+    """OpenRouter sends blank lines while it waits for a host; on 2026-12-29 a dropped call left nothing else."""
+    with pytest.raises(ProviderError) as e:
+        deepseek(lambda req: httpx.Response(200, text="\n         \n" * 20)).call(
+            ModelRequest(model="openrouter/deepseek/v4", messages=({"role": "user", "content": "x"},)), role="x")
+    assert e.value.retryable and "unreadable" in str(e.value)

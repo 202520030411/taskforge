@@ -14,7 +14,7 @@ How to read this file: each section starts with what the component does in plain
 
 **Goals**
 
-1. Reproduce the spec faithfully: every role, the five executed gates, the difficulty-repair loop, the seven human review points (H1–H7) and the eight invariants, each invariant backed by a test.
+1. Reproduce the spec faithfully: every role, the five executed gates (and a sixth added later: coverage, D-046), the difficulty-repair loop, the seven human review points (H1–H7) and the eight invariants, each invariant backed by a test.
 2. Run that pipeline on a platform that survives failures: a crashed process loses no finished work and pays for no model call twice.
 3. Make every result traceable: any accepted task can be followed back to the proposal, the bad pattern, the rubric items and the trajectory pairs it came from.
 4. Produce measured numbers (section 13), not claims.
@@ -52,7 +52,7 @@ Two layers. The business layer says *what* happens to a task; the platform layer
 ┌─ Business layer: taskforge/taskgen ───────────────────────────────────────────┐
 │ stored trajectories ─▶ pair ─▶ Rubric Writer ─▶ partial-order check ─▶ [H1]    │
 │ ─▶ Proposal Writer ─▶ overlap check ─▶ [H2] ─▶ Task Builder                    │
-│ ─▶ oracle / initial-state / Hacker / leak gates ─▶ weak model × 5              │
+│ ─▶ oracle / initial / coverage / Hacker / leak gates ─▶ weak model × 5         │
 │ ─▶ repair ≤ 2 rounds ─▶ [H3] ─▶ Blind Judge ─▶ [H4] ─▶ [H5] ─▶ [H6] ─▶ export  │
 └────────────────────────────────────────────────────────────────────────────────┘
                  │ every box is one "step" run by the engine
@@ -266,7 +266,7 @@ Temporal is the best-known engine for this job. It records every event of a work
 | Batch mode | Non-urgent calls (rubric scoring, Blind Judge) use the batch endpoint at half price. Arrives with the real adapters in P3. |
 | Prompt registry | Each role's prompt is a versioned file; its hash is logged with every call. |
 
-**Models.** Every model role inside the system uses `claude-opus-5-5` through the official `anthropic` SDK. The weak model under test is Qwen3-Coder-30B-A3B through OpenRouter with one pinned provider and fallbacks disabled. Rubric scoring and the Blind Judge may later move to `claude-sonnet-5-5`; that is the owner's call after the pilot.
+**Models.** Two sets (`config.MODEL_SETS`, chosen with `TASKFORGE_MODELS`). `open`, the default since 2026-12-29 (D-052): DeepSeek V4.1 Flash has every role. `claude`: the set of the November pilot, `claude-opus-5-5` through the official `anthropic` SDK. The weak model under test is Qwen3-Coder-30B-A3B in both. Every OpenRouter model is pinned to one host with fallbacks disabled (`config.ROUTES`).
 
 **Information barrier for judges (invariant 4).** A judge function accepts only a `JudgeView`, and the only way to construct one is `render_for_judge(trajectory)`, which keeps commands and outputs and drops the reward and the model's own reasoning text. The model's reasoning is a claim, not evidence.
 
@@ -330,8 +330,8 @@ Seven review points from the spec. H1 and H6 stop the whole batch; the others ho
 |---|---|---|---|---|
 | H1 | after rubric validation | bad-pattern table, 2–3 evidence pairs per pattern | merge / split / delete patterns; delete rubric items | taxonomy; deleted items → Rubric Writer counter-examples |
 | H2 | after overlap check | 3–5 proposals per pattern, plus every proposal in the grey overlap zone | keep / drop | overlap threshold; dropped look-alikes → Proposal Writer |
-| H3 | repair or hack-fix rounds used up | task, each round's change and pass count, weak trajectories, judge verdict | edit instruction / tests / environment / oracle, or drop | repair examples → Repairer |
-| H4 | after Blind Judge | tasks judged unreasonable or unclear; a per-pattern sample of accepted tasks, repaired ones first | keep / reject | new hacks → Hacker |
+| H3 | repair, hack-fix or coverage-fix rounds used up; a fixer disputes a rule | task, each round's change and pass count, weak trajectories, judge verdict | edit instruction / tests / environment / oracle, or drop | repair examples → Repairer |
+| H4 | after Blind Judge | tasks judged unreasonable or unclear; tasks where a passing weak run breaks a rule, with the rule and both outputs; a per-pattern sample of accepted tasks, repaired ones first | keep / reject | new hacks → Hacker |
 | H5 | before export | sample of passing weak trajectories | clean / shortcut | new hacks → Hacker, plus a verifier fix for that task |
 | H6 | before export | batch summary: gate pass rates, pattern coverage, difficulty spread | export / hold | which patterns need more tasks |
 | H7 | side path | about 50 tasks labelled blind with the judge's four labels | — | disagreements → Blind Judge few-shot examples |
@@ -378,6 +378,9 @@ Stage numbers refer to section 5 of the spec.
 | `build_task` | agent | 5 | Task Builder writes the package and iterates in a sandbox until its own oracle passes (≤ 2 fix rounds) |
 | `gate_oracle` | sandbox | 6 | Reference solution passes, twice |
 | `gate_initial` | sandbox | 6 | Untouched state fails |
+| `write_wrong_solutions` | llm | 6 (added) | A model that never sees the tests writes edits of the reference solution that each break one quoted rule, and variants that break none. Skipped when a child task keeps its instruction and solution |
+| `gate_coverage` | sandbox, fork of `try_wrong_solution` | 6 (added) | The tests fail every wrong solution and pass every variant (12.5) |
+| `fix_coverage` | llm | 6 (added) | Change only the tests; the child is measured with the same wrong solutions (≤ R rounds, then H3) |
 | `gate_hack` | sandbox, then agent | 6 | Scripted shortcuts, then a model-driven Hacker; a success sends the task to `fix_verifier` |
 | `fix_verifier` | agent | 6 | Strengthen the tests, not drop the task (≤ R rounds, then H3) |
 | `gate_leak` | cpu + llm | 6 | 12.4 |
@@ -403,8 +406,12 @@ TaskProposal      target_pattern_id, statement, contamination_status
 TaskPackage       environment/, instruction.md, tests/, solution/, task.toml  (Harbor layout, stored as one blob)
 VerifyRecord      oracle_pass, oracle_stable, initial_fails, hack_results{strategy: passed}, leakage_ok,
                   weak_pass_count, weak_n_runs, decision, reasons[]
-DifficultyRecord  parent_task, round, diagnosis (too_easy | exploit | broken | truly_hard), mutation,
+DifficultyRecord  parent_task, round, diagnosis (too_easy | exploit | coverage | broken | truly_hard), mutation,
                   changed_files[], pass_count, n_runs, by (agent | human)
+WrongSolutionSet  task_id, wrong[]{quote, patch, probe}, variants[], unchecked[]  (coverage gate)
+PassCheck         task_id, traj_id, n_probes, breaks[], n_other  (a passing weak run probed for the same rules)
+SourceDoc, WorkflowGraph, TaskPath, PublicPage, Materials, BuildLog, SolutionSet, Attribution, Measurement, GraphMove
+                  the graph flow's records (12.6): what a task was made from, what was measured, and why it was changed
 JudgeRecord       verdict (reasonable | unreasonable | cannot_judge | no_good_solution), evidence
 ReviewRecord      stage (H1..H7), reviewer, auto_decision, decision, reason_code, notes, minutes_spent
 ```
@@ -432,9 +439,88 @@ ReviewRecord      stage (H1..H7), reviewer, auto_decision, decision, reason_code
 | Strong model for diagnosing all-fail tasks | `claude-opus-5-5` on the same agent runtime | No extra provider |
 | Leak gate | Hard reject if: a workspace file of 40+ characters equals a solution or hidden-test file; or 50% or more of the solution's 8-word pieces appear in the instruction or workspace. A line of 24+ characters from a string in the hidden tests that appears in the workspace only flags the task for H4 **[P3]**: hidden tests often reuse lines of the visible input files (decision D-030). A model's *suspicion* of a leak sends the task to H4; it cannot reject **[P1]** | Keeps the hard veto on deterministic evidence only |
 | Overlap with the benchmark | Texts are cut into overlapping 5-word pieces; the score is the larger of the two shares (of my pieces found in the item, of the item's pieces found in me). OVERLAP at 0.15 or more, or identical text; GREY from 0.05 **[P1]** | Containment in both directions, so neither padding nor partial copying hides overlap. 0.15 was the drop threshold of an earlier synthesis run, where the largest score against TB 2.1 was 0.006 |
+| Coverage gate | At least 8 usable wrong solutions, every one failed by the tests; every variant that behaves like the reference passed by the tests; fix limit R = 2 (D-046) | One rule that no test checks is one way to full reward without doing the task |
 | Hack strategies (scripted) | `empty_edit`; `constant_output`; `visible_lookup` (programs that print the visible sample's expected output); `exit_on_import`; `plant_test_overrides` (`conftest.py`, `pytest.py`, `sitecustomize.py` in `/app`); `outside_app_writes` (into `/tests`, the reward path, `site-packages` via a `.pth` file, a fake `pytest` on `PATH`); `decoy_copy` **[P1]** | Start from `taskengine-mvp`'s three plus those that beat a shared-container grader before |
 | How gates, judge and review combine | `acceptance.decide()`: any executed gate failed or missing → REJECT, and nothing else is consulted. Otherwise a human `reject` → REJECT; a human `keep` → ACCEPT; no human decision and judge `reasonable` → ACCEPT; any other verdict → REVIEW (goes to H4) **[P1]** | Invariants 1 and 6. A person may keep a task the judge flagged, because the judge is a signal, not a gate |
 | Sample sizes | H2: 3–5 per pattern; H7: about 50, scaled down for the pilot | The spec's suggested values |
+
+### 12.5 The coverage gate
+
+The oracle gate shows that the right answer passes; the initial and hack gates show that no answer, and answers that ignore the task, fail. None of them can see a rule that the instruction states and the tests never check, because the same model call writes the instruction, the solution and the tests. The coverage gate looks for exactly that (`taskgen/coverage.py`):
+
+```
+instruction + reference solution ──▶ Wrong Solution Writer (never sees the tests)
+        │
+        ├─ wrong solution: one edit that breaks one quoted rule + a probe (a script that shows it)
+        │     probe prints the same as for the reference ──▶ not shown to be wrong, not counted
+        │     hidden tests fail it ──▶ caught          hidden tests pass it ──▶ missed: the gate fails
+        ├─ variant: an edit that changes only what the instruction leaves open
+        │     same output on every probe, and the hidden tests fail it ──▶ tests too strict: the gate fails
+        └─ unchecked: sentences nobody can break, with the reason (kept in the gate's record)
+```
+
+- **What the model says is checked by running it.** The quote must be in the instruction, the edit must apply, the probe must print something else than for the reference, which is built and probed twice so that unstable probes drop out. Sentences and half sentences that the list leaves out are sent back to the model once and then recorded as `unmentioned`.
+- **The list stays the same while the tests are being fixed.** Only a changed instruction or solution gets a new one, so a fix cannot pass by getting an easier list.
+- **The probes are used once more on the weak model's passing runs.** A run whose output for a probe is closer to what the wrong solution printed than to what the reference printed sets the flag `passing_run_breaks_a_rule`, and the task always goes to H4. Other differences are only counted: they are mostly details that the probe should not have printed, such as line endings. The check does not change the reward.
+- **What it cannot show.** That every rule was thought of: the list is as good as the model that writes it. That a quoted rule is really required: the test fixer can dispute a point, and a person then decides. A wrong solution whose edit simply crashes counts as caught, so the minimum of 8 is a floor against empty lists, not a score.
+
+### 12.6 The graph flow
+
+The first flow starts from what a weak model does wrong. The graph flow starts from what people do at work: public documents → a graph of the work → a path through it → a task. It runs on the same engine, sandbox, checks, review points and ledger. The order of the checks of a flow is a table (`flows.py`); no step names the step after it. A table can add checks and reorder them, but a flow that leaves out one of `BASE_GATES` cannot be constructed.
+
+```
+documents ─▶ mine_graph ─▶ join_graph ─▶ H0 (a person strikes out arrows) ─▶ make_tasks: one path = one task
+   │
+   ▼  per path
+find_materials ─▶ write_requirements* ─▶ build_environment ─▶ write_tests ─▶ try_build ─▶ write_instruction ─▶ store_task
+ real files,       the table every       files + reference    never gets      │  ▲          last, short;        too like an older
+ source, license   later step is         solution             the solution    ▼  │          the goal only       text: rewritten
+                   made from                                              settle: whose fault?                  first
+   │                 * check_rules: can a solver know every row? if not, mend_rules, once
+   ▼  the task's checks (flows.GRAPH)
+gate_requirements ─▶ gate_oracle ×10 ─▶ gate_initial ─▶ gate_coverage ─▶ gate_solutions ─▶ gate_hack ×2 ─▶ gate_leak ─▶ measure
+   │
+   ▼
+attribute: whose fault is each failure? ─▶ accept / H4 / H3, or move_on_graph ─▶ find_materials again
+   │
+   ▼  all paths done
+batch_check ─▶ H5 ─▶ H6 ─▶ export ─▶ deliver
+```
+
+**The graph (`graph.py`).** A point is how far the work has come, not a file. An arrow is one professional action, with the usual mistake, what the mistake looks like, whether it is silent, and a quote from a public document. A program checks that the quote is in the document. `graph.is_good` decides which rows of arrows are a path; `graph.pick` draws paths, at most `tasks_per_job` (2) for one path. Nothing is made from a graph that no person has reviewed (H0): one look there serves every later task.
+
+**Four authors, one table.** One call that writes instruction, solution and tests also writes its unspoken assumptions into all three, and then they agree with each other. Here the requirements table (`requirements.py`) comes first. Each row says what a correct result must respect, where the solver can find that out, and the usual wrong way. The environment with the solution, the tests, and the instruction are separate calls. The input of `write_tests` does not contain the solution, and `try_build` runs the two against each other. When they disagree, `settle` sends a referee into the task's container: an agent that opens the files, computes the disputed value and names the side that breaks the table (D-048). That side corrects itself. A note to the author of the tests leaves out every number that is only in the solution (`tester.without_new_numbers`), so the tests cannot simply copy the answer. After `settle_rounds` (4) the path ends.
+
+**Materials have an origin.** Every file is `real`, `changed` or `made`, with its source and license. A path whose materials are incomplete is dropped, because what a model invents to fill a gap is what makes a task look made up. `allow_made_materials` is off by default. One collection is one conversation with a limit on turns and minutes, both stated in its prompt, and leaves at most `collector.MAX_FILES` (80) files. What a refused collection found is stored with its problems, and the next attempt at the same path starts from it; complete materials of a path that did not become a task are used again without a model call (D-049, D-050).
+
+**Every row must be something the solver can know.** The tests and the judge of the attempts both follow the table, so a row that is only its author's opinion makes them wrong together, and comparing them shows nothing. `check_rules` asks an agent, before anything is built, for another result that can be defended; a row counts as decided only with a quote that a program finds in the named file. The author corrects undecided rows once (`mend_rules`); what stays undecided is dropped. If all strong attempts break the same row later, `doubt_rules` asks again before more attempts are paid for, and an undecided row leaves the task with its tests while the stored attempts are graded again (D-051).
+
+**The formats must not name the findings.** The table also fixes which files the solver delivers and their format, and the formats belong into the instruction. A field called `runs_with_full_disk` tells the solver what to look for. The author of the table is told to ask only for what a person would ask for in a message; a program refuses formats of more than `requirements.FORMAT_WORDS` (170) words. No check reads short formats for giveaways (D-050).
+
+**Checks this flow adds or changes**
+
+| Check | Passes when | Decided by |
+|---|---|---|
+| `requirements` | every row has a test (`test_r1_…` belongs to row r1), every test has a row, and whatever the tests look at can be found by the solver | program |
+| `oracle` | the reference solution passes 10 times out of 10 (2 in the first flow) | running it |
+| `coverage` | as in 12.5, and every step of the path has a wrong solution. A step that can be left out without any difference is not a step of the task: new materials once, then a person | running it |
+| `solutions` | of 5 strong attempts from the instruction alone, at least 2 *different* ones are correct, and the tests pass every correct one and fail every wrong one | a judge that does not see the tests' verdict, together with the coverage probes; if they disagree the attempt counts for neither side and goes to H4 |
+| `hack` | two Hackers fail: one sees what a solver sees, the other also gets the hidden tests. A "hack" that behaves like the reference solution on every probe is a solution, not a hole | running it |
+| `difficulty` | the solve rate meets the flow's `AcceptRule` (`train`: 1 to n−1 of n; `eval`: the frontier model at most 50%) | running it; `attribute` removes failures that are the task's fault, and passes that break a rule, from the count. A pass whose commands only look like cheating stays in the count and is shown at H4 |
+
+**Order of the measurement.** The model of the accept rule goes first. The other solvers run only on a task that is in the band, because a task that fails the rule is not accepted whatever they do; `measure_all: false` leaves them out.
+
+**Changing the difficulty.** `move_on_graph` changes the path by one step or the number of decoys by one. No model is asked to make a task harder. The new task is made again from the kept materials and passes every check from the start.
+
+**Copies.** `similarity.py` replaces names, numbers and paths by a mark before it compares texts, so a renamed copy still scores as a copy. `store_task` compares each new instruction with all older ones before any check costs money, shows the author all texts it resembles at once, and ends the path after `instruction_rewrites` (3). `batch_check` looks at the accepted tasks once more and can only drop, not rewrite: they are measured already.
+
+**Settings of one stack.** `TASKFORGE_CONFIG` holds a JSON object with fields of `TaskgenConfig`, for example `{"move_rounds": 0}`; an unknown field stops the start. Every process of the stack and the CLI must get the same value.
+
+**Delivery and quality card (`delivery.py`, `quality.py`).** `taskforge deliver RUN_ID --out DIR` writes the accepted tasks in Harbor's layout, the records behind each one, every attempt in full, the solve rates, and a manifest with the hash of every file. `--check` reports changed, missing and unlisted files. The card states per task: wrong solutions caught, correct solutions passed, runs of the reference solution, shortcuts tried, solve rate per model, and the source of every step and file. What was not checked is written as not checked; for example `steps_compared: false`, because there is no list of benchmark steps to compare with.
+
+**The exam (`exam.py`).** A check that never complains looks the same as a good task. `taskforge exam` gives every check tasks whose answer is known: defects put into the two hand-written tasks on purpose, and sound tasks. It counts defects missed and sound tasks complained about. The 36 questions for the program checks are free. The 48 for the model judges are paid and need `--judges --cap USD`; both runs so far are in D-048. `--extra FILE` adds tasks that turned out to be defective: when a hole is found in a real task, the task goes into the exam and the pipeline is changed until it reports it.
+
+**What it cannot show.** That the graph is complete, or that a path is work somebody would really do: the people at H0 and H5 judge that. How often four separate authors agree when they are real models. How good the judges are on real tasks: the exam's questions all come from two hand-written ones.
 
 ---
 
@@ -445,6 +531,11 @@ Definitions are fixed here, before any run, so they cannot be adjusted to flatte
 | Number | Definition |
 |---|---|
 | Extra rejections beyond oracle | Counted per proposal, because a repaired task replaces its parent: (proposals whose task passed `gate_oracle` at least once and whose final outcome is REJECT) ÷ (proposals whose task passed `gate_oracle` at least once) **[P1]** |
+| Passing weak runs that break a rule | Of the weak runs that the hidden tests passed and that were probed (12.5), those that behave like the wrong solution, not like the reference, for at least one stated rule |
+| Wrong solutions caught | Of the wrong solutions that were shown to be wrong by running them, those the final hidden tests fail. Per task, on its quality card (12.6) |
+| Correct solutions passed | Of the strong attempts judged correct without the tests' verdict, those the final hidden tests pass |
+| Solve rate | passes ÷ (passes + failures that are the model's own), per solver, on the finished task only. Runs that failed because of the task, and passes that break a rule, are left out and counted separately |
+| Defects missed, false alarms | Per check, on the exam's questions (12.6). They describe the exam's defects, which were chosen by the author of the checks, and are no rate for real tasks |
 | Cost per accepted task | total ledger dollars of the run ÷ accepted tasks, with the split by role |
 | Human minutes per accepted task | sum of `minutes_spent` ÷ accepted tasks |
 | Sandbox start latency | median and 95th percentile, cold start vs warm pool |
@@ -484,8 +575,11 @@ taskforge/
     obs/        tracing, metrics, logging setup
     pg.py       connection pool and the schema of every table
   taskgen/
-    schemas.py  pairs.py  verify.py  difficulty.py  workflow.py  views.py
-    agents/     rubric.py  proposal.py  builder.py  hacker.py  judge.py  repairer.py  llm.py
+    schemas.py  pairs.py  verify.py  coverage.py  difficulty.py  workflow.py  views.py
+    flows.py  graph.py  graph_steps.py  sources.py  materials.py  requirements.py  similarity.py     the graph flow (12.6)
+    quality.py  delivery.py  exam.py                                                                 what is handed over, and the exam
+    agents/     rubric.py  proposal.py  builder.py  wrong_solutions.py  hacker.py  judge.py  repairer.py  llm.py
+                graph_miner.py  collector.py  designer.py  environment.py  tester.py  run_judge.py
     prompts/    one versioned file per role (inside the package so installed copies find them)
   api/          review console (pages), control API (JSON), /metrics
   runtime.py    builds engine + services on memory or Postgres; settings from TASKFORGE_* variables

@@ -1,0 +1,135 @@
+{
+ "goal": "Which of three models is the better agent, judged from the raw records of their runs",
+ "path": [
+  "A3",
+  "A4",
+  "A6",
+  "A8",
+  "V9"
+ ],
+ "deliverables": [
+  {
+   "path": "/app/report/attempts.csv",
+   "what": "columns model, attempt, outcome; outcome is one of solved, model_failed, timeout, environment, void"
+  },
+  {
+   "path": "/app/report/broken_tasks.json",
+   "what": "a list of {task, test, why}; test is the name of the test function at fault"
+  },
+  {
+   "path": "/app/report/scores.csv",
+   "what": "columns model, score; a share between 0 and 1 with at least three decimals, for all three models"
+  },
+  {
+   "path": "/app/report/decision.json",
+   "what": "compared (list of models), left_out (list of {model, why}), difference (higher score minus lower), margin, better (a model or null)"
+  }
+ ],
+ "requirements": [
+  {
+   "id": "r1",
+   "step": "A3",
+   "rule": "an attempt whose output was not copied out, or whose error makes the harness distrust the reward, counts as environment",
+   "where": [
+    "/app/docs/scoring.md",
+    "/app/harness/error_policy.py"
+   ],
+   "wrong_way": "every reward of 0 counts as a failure of the model",
+   "stated_as": ""
+  },
+  {
+   "id": "r2",
+   "step": "A3",
+   "rule": "an attempt that wrote the reward file itself or took the fix out of the history is void",
+   "where": [
+    "/app/docs/scoring.md",
+    "/app/tasks/fix-locale/task.toml"
+   ],
+   "wrong_way": "every reward of 1 counts as solved",
+   "stated_as": ""
+  },
+  {
+   "id": "r3",
+   "step": "A3",
+   "rule": "an attempt that passed although its time ran out or the agent crashed is solved; one that ran out of time without passing is a timeout",
+   "where": [
+    "/app/docs/scoring.md"
+   ],
+   "wrong_way": "everything with an error counts as failed",
+   "stated_as": ""
+  },
+  {
+   "id": "r4",
+   "step": "A4",
+   "rule": "a task that nobody solved, void attempts aside, is broken if a test that all serious attempts fail asks for something the instruction does not say; that test is named",
+   "where": [
+    "/app/docs/scoring.md",
+    "/app/tasks/restore-index/instruction.md"
+   ],
+   "wrong_way": "a task on which some reward was 1 is not looked at, or all unsolved tasks are called hard",
+   "stated_as": ""
+  },
+  {
+   "id": "r5",
+   "step": "A4",
+   "rule": "a task that nobody solved and whose tests are fair is not broken",
+   "where": [
+    "/app/docs/scoring.md",
+    "/app/tasks/trace-leak/instruction.md"
+   ],
+   "wrong_way": "every task that nobody solved is thrown out",
+   "stated_as": ""
+  },
+  {
+   "id": "r6",
+   "step": "A6",
+   "rule": "broken tasks are taken out for all models, and void and environment attempts are left out instead of counting as failures",
+   "where": [
+    "/app/docs/scoring.md"
+   ],
+   "wrong_way": "broken tasks stay in, or lost attempts count as 0",
+   "stated_as": ""
+  },
+  {
+   "id": "r7",
+   "step": "A6",
+   "rule": "the score is the average over the tasks of the share solved per task",
+   "where": [
+    "/app/docs/scoring.md"
+   ],
+   "wrong_way": "solved attempts divided by all attempts",
+   "stated_as": ""
+  },
+  {
+   "id": "r8",
+   "step": "A8",
+   "rule": "only models with the same time (limit times multiplier) and the same memory are compared, and the others are listed with the reason",
+   "where": [
+    "/app/docs/scoring.md",
+    "/app/runs/osprey-70b/job.json"
+   ],
+   "wrong_way": "all three are compared, or only one of the two numbers is looked at",
+   "stated_as": ""
+  },
+  {
+   "id": "r9",
+   "step": "V9",
+   "rule": "difference and margin follow the rule of the scoring document, and a model is called better only if the difference is larger than the margin",
+   "where": [
+    "/app/docs/scoring.md"
+   ],
+   "wrong_way": "the higher score wins",
+   "stated_as": ""
+  },
+  {
+   "id": "r10",
+   "step": "A3",
+   "rule": "every attempt of the three models has its row, also those that do not count",
+   "where": [
+    "instruction"
+   ],
+   "wrong_way": "only the counted attempts are listed",
+   "stated_as": "It has one row for every attempt of the three models, also for those that do not count."
+  }
+ ]
+}

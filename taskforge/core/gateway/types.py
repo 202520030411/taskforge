@@ -60,18 +60,30 @@ class ModelResponse:
     stop_reason: str = "end_turn"
     usage: Usage = Usage()
     cost_usd: float = 0.0
-    raw: tuple[Mapping[str, Any], ...] | None = None   # provider blocks to send back unchanged (Anthropic)
+    raw: tuple[Mapping[str, Any], ...] | None = None   # provider blocks to send back unchanged (thinking)
     served_by: str = ""                                 # the model that actually answered (fallbacks)
     refusal: str | None = None                          # refusal category, when the model declined
+
+
+@dataclass(frozen=True)
+class Route:
+    """Where one model is served. Prices are dollars per million tokens and only used for estimates."""
+    host: str                  # e.g. "siliconflow/fp8"
+    price_in: float
+    price_out: float
+    thinks: bool = False       # the model takes `reasoning.effort` and returns its thinking
 
 
 class ProviderError(Exception):
     """retryable: try again later. unavailable: the provider cannot serve this model at all right now (for
     example the pinned host vanished); callers wait for it without using up attempts. rate_limited: the
-    provider said "too many requests" (HTTP 429); callers slow down without using up attempts either."""
+    provider said "too many requests" (HTTP 429); callers slow down without using up attempts either. cost_usd: what
+    an unusable reply cost all the same, for example one whose whole length went into hidden thinking."""
 
-    def __init__(self, message: str, *, retryable: bool, unavailable: bool = False, rate_limited: bool = False):
+    def __init__(self, message: str, *, retryable: bool, unavailable: bool = False, rate_limited: bool = False,
+                 cost_usd: float = 0.0):
         super().__init__(message)
+        self.cost_usd = cost_usd
         self.retryable = retryable or unavailable or rate_limited
         self.unavailable = unavailable
         self.rate_limited = rate_limited

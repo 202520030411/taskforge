@@ -1,0 +1,6 @@
+[metadata]
+name = "merge-ledgers"
+author = "evaluation team"
+
+[verifier]
+timeout_sec = 600

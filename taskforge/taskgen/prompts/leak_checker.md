@@ -8,5 +8,10 @@ $visible
 HIDDEN
 $hidden
 
+WHAT THE REFERENCE SOLUTION PRODUCES (path -> content)
+$results
+
+Look in particular for a note, a log or an older file in VISIBLE that states these results. Compare with what is printed here; do not work the results out yourself. Files whose results differ from these are no leak: assignments contain outdated files on purpose.
+
 Reply with only a JSON object:
 {"suspect": false, "reason": "..."}
