@@ -2,7 +2,7 @@
 __pycache__/
 *.egg-info/
 .pytest_cache/
-runs/
+/runs/
 .env
 *.secrets.env
 deploy/.env

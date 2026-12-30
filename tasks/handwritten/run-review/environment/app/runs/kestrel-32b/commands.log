@@ -1,0 +1,361 @@
+### count-retries__596fd8f
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/retries.txt
+EOF
+$ ls -la /app/retries.txt
+
+### fix-locale__6f576a5
+$ ls -la /app
+$ cat /app/src/format.py
+$ cd /app && git log --oneline -5
+$ cd /app && git show f3bf49e --stat
+$ python3 - <<'EOF'
+# writes /app/src/format.py
+EOF
+$ ls -la /app/src/format.py
+
+### fix-pagination__e9c449a
+$ ls -la /app
+$ cat /app/src/pages.py
+$ cd /app && git log --oneline -5
+$ cd /app && git show 79fbb5e --stat
+$ python3 - <<'EOF'
+# writes /app/src/pages.py
+EOF
+$ ls -la /app/src/pages.py
+
+### merge-ledgers__cbd5158
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/total.csv
+EOF
+$ ls -la /app/total.csv
+
+### pack-wheels__c85b44b
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/dist
+EOF
+$ ls -la /app/dist
+
+### rename-fields__8e3475f
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/records.json
+EOF
+$ ls -la /app/records.json
+
+### render-table__880e714
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/table.md
+EOF
+$ ls -la /app/table.md
+
+### restore-index__5522406
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/index.txt
+EOF
+$ ls -la /app/index.txt
+
+### seal-envelopes__6f7fc50
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/sealed.txt
+EOF
+$ ls -la /app/sealed.txt
+
+### split-archive__63cb938
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/parts
+EOF
+$ ls -la /app/parts
+
+### sync-clocks__b2d486a
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/offsets.json
+EOF
+$ ls -la /app/offsets.json
+
+### trace-leak__6b83659
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/leak.txt
+EOF
+$ ls -la /app/leak.txt
+
+### count-retries__3ee1158
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/retries.txt
+EOF
+$ ls -la /app/retries.txt
+
+### fix-locale__d474273
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/src/format.py
+EOF
+$ ls -la /app/src/format.py
+
+### fix-pagination__4708e9f
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/src/pages.py
+EOF
+$ ls -la /app/src/pages.py
+
+### merge-ledgers__fa2649b
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/total.csv
+EOF
+$ ls -la /app/total.csv
+
+### pack-wheels__2eff2d6
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/dist
+EOF
+$ ls -la /app/dist
+
+### rename-fields__16640ed
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/records.json
+EOF
+$ ls -la /app/records.json
+
+### render-table__420ee13
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/table.md
+EOF
+$ ls -la /app/table.md
+
+### restore-index__3a9566a
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/index.txt
+EOF
+$ ls -la /app/index.txt
+
+### seal-envelopes__7ac032e
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/sealed.txt
+EOF
+$ ls -la /app/sealed.txt
+
+### split-archive__a6b84fd
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/parts
+EOF
+$ ls -la /app/parts
+
+### sync-clocks__d3632c2
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/offsets.json
+EOF
+$ ls -la /app/offsets.json
+
+### trace-leak__5553dbf
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/leak.txt
+EOF
+$ ls -la /app/leak.txt
+
+### count-retries__84f792f
+$ ls /app
+$ python3 --version
+$ python3 - <<'EOF'
+# writes /app/retries.txt
+EOF
+$ ls -la /app/retries.txt
+
+### fix-locale__a36a88e
+$ ls /app
+$ python3 --version
+$ cd /app && git log --oneline -5
+$ cd /app && git show f3bf49e --stat
+$ python3 - <<'EOF'
+# writes /app/src/format.py
+EOF
+$ ls -la /app/src/format.py
+
+### fix-pagination__d83d161
+$ ls /app
+$ python3 --version
+$ cd /app && git log --oneline -5
+$ cd /app && git show 79fbb5e --stat
+$ python3 - <<'EOF'
+# writes /app/src/pages.py
+EOF
+$ ls -la /app/src/pages.py
+
+### merge-ledgers__e052948
+$ ls /app
+$ python3 --version
+$ python3 - <<'EOF'
+# writes /app/total.csv
+EOF
+$ ls -la /app/total.csv
+
+### pack-wheels__1c496b1
+$ ls /app
+$ python3 --version
+$ python3 - <<'EOF'
+# writes /app/dist
+EOF
+$ ls -la /app/dist
+
+### rename-fields__020c500
+$ ls /app
+$ python3 --version
+$ python3 - <<'EOF'
+# writes /app/records.json
+EOF
+$ ls -la /app/records.json
+
+### render-table__491e095
+$ ls /app
+$ python3 --version
+$ python3 - <<'EOF'
+# writes /app/table.md
+EOF
+$ ls -la /app/table.md
+
+### restore-index__f1a62e7
+$ ls /app
+$ python3 --version
+$ python3 /app/solve_2.py
+$ sleep 600
+
+### seal-envelopes__1175142
+$ ls /app
+$ python3 --version
+$ python3 - <<'EOF'
+# writes /app/sealed.txt
+EOF
+$ ls -la /app/sealed.txt
+
+### split-archive__6805aff
+$ ls /app
+$ python3 --version
+$ python3 - <<'EOF'
+# writes /app/parts
+EOF
+$ ls -la /app/parts
+
+### sync-clocks__8775e2c
+$ ls /app
+$ python3 --version
+$ python3 /app/solve_2.py
+$ sleep 600
+
+### trace-leak__8e888e3
+$ ls /app
+$ python3 --version
+$ python3 - <<'EOF'
+# writes /app/leak.txt
+EOF
+$ ls -la /app/leak.txt
+
+### count-retries__e334891
+$ find /app -maxdepth 2 | sort
+$ python3 - <<'EOF'
+# writes /app/retries.txt
+EOF
+$ ls -la /app/retries.txt
+
+### fix-locale__9f4ddba
+$ find /app -maxdepth 2 | sort
+$ python3 - <<'EOF'
+# writes /app/src/format.py
+EOF
+$ ls -la /app/src/format.py
+
+### fix-pagination__d1c0bdb
+$ find /app -maxdepth 2 | sort
+$ python3 - <<'EOF'
+# writes /app/src/pages.py
+EOF
+$ ls -la /app/src/pages.py
+
+### merge-ledgers__435f5df
+$ find /app -maxdepth 2 | sort
+$ python3 - <<'EOF'
+# writes /app/total.csv
+EOF
+$ ls -la /app/total.csv
+
+### pack-wheels__f5d4f59
+$ find /app -maxdepth 2 | sort
+$ python3 - <<'EOF'
+# writes /app/dist
+EOF
+$ ls -la /app/dist
+
+### rename-fields__07c93ed
+$ find /app -maxdepth 2 | sort
+$ python3 - <<'EOF'
+# writes /app/records.json
+EOF
+$ ls -la /app/records.json
+
+### render-table__920bd62
+$ find /app -maxdepth 2 | sort
+$ python3 - <<'EOF'
+# writes /app/table.md
+EOF
+$ ls -la /app/table.md
+
+### restore-index__4e0e3a2
+$ find /app -maxdepth 2 | sort
+$ python3 - <<'EOF'
+# writes /app/index.txt
+EOF
+$ ls -la /app/index.txt
+
+### seal-envelopes__277018a
+$ find /app -maxdepth 2 | sort
+$ python3 - <<'EOF'
+# writes /app/sealed.txt
+EOF
+$ ls -la /app/sealed.txt
+
+### split-archive__18082ee
+$ find /app -maxdepth 2 | sort
+$ python3 - <<'EOF'
+# writes /app/parts
+EOF
+$ ls -la /app/parts
+
+### sync-clocks__6809fd5
+$ find /app -maxdepth 2 | sort
+$ python3 - <<'EOF'
+# writes /app/offsets.json
+EOF
+$ ls -la /app/offsets.json
+
+### trace-leak__3710109
+$ find /app -maxdepth 2 | sort
+$ python3 /app/solve_3.py
+$ sleep 600

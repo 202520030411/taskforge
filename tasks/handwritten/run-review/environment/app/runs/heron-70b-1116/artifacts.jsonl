@@ -1,0 +1,12 @@
+{"trial_name": "count-retries__a36d5e9", "source": "/app/retries.txt", "status": "ok"}
+{"trial_name": "fix-locale__9a05453", "source": "/app/src/format.py", "status": "ok"}
+{"trial_name": "fix-pagination__fe74def", "source": "/app/src/pages.py", "status": "ok"}
+{"trial_name": "merge-ledgers__67feb73", "source": "/app/total.csv", "status": "ok"}
+{"trial_name": "pack-wheels__7f75296", "source": "/app/dist", "status": "ok"}
+{"trial_name": "rename-fields__f3b4577", "source": "/app/records.json", "status": "ok"}
+{"trial_name": "count-retries__ea8f5a2", "source": "/app/retries.txt", "status": "ok"}
+{"trial_name": "fix-locale__932c4b5", "source": "/app/src/format.py", "status": "ok"}
+{"trial_name": "fix-pagination__b4b32ff", "source": "/app/src/pages.py", "status": "ok"}
+{"trial_name": "merge-ledgers__32633f5", "source": "/app/total.csv", "status": "ok"}
+{"trial_name": "pack-wheels__5f04c6c", "source": "/app/dist", "status": "ok"}
+{"trial_name": "rename-fields__c48aeb2", "source": "/app/records.json", "status": "ok"}

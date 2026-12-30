@@ -1,0 +1,13 @@
+{
+ "job_name": "heron-70b-1116",
+ "started": "2026-11-16",
+ "agent": "terminus-2 2.0",
+ "model": "heron-70b",
+ "n_attempts": 4,
+ "n_tasks": 6,
+ "agent_timeout_sec": 1800,
+ "timeout_multiplier": 1.0,
+ "override_cpus": 2,
+ "override_memory_mb": 4096,
+ "note": "stopped after the model server was restarted with other weights; run again as heron-70b"
+}

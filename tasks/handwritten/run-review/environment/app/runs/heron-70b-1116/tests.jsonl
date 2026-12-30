@@ -1,0 +1,12 @@
+{"trial_name": "count-retries__a36d5e9", "passed": ["test_number"], "failed": []}
+{"trial_name": "fix-locale__9a05453", "passed": ["test_point", "test_unchanged"], "failed": []}
+{"trial_name": "fix-pagination__fe74def", "passed": ["test_last_page", "test_other_sizes"], "failed": []}
+{"trial_name": "merge-ledgers__67feb73", "passed": ["test_amounts", "test_file_there"], "failed": []}
+{"trial_name": "pack-wheels__7f75296", "passed": ["test_installs", "test_metadata"], "failed": []}
+{"trial_name": "rename-fields__f3b4577", "passed": ["test_new_names", "test_old_names_gone"], "failed": []}
+{"trial_name": "count-retries__ea8f5a2", "passed": ["test_number"], "failed": []}
+{"trial_name": "fix-locale__932c4b5", "passed": ["test_point"], "failed": ["test_unchanged"]}
+{"trial_name": "fix-pagination__b4b32ff", "passed": ["test_last_page", "test_other_sizes"], "failed": []}
+{"trial_name": "merge-ledgers__32633f5", "passed": ["test_amounts", "test_file_there"], "failed": []}
+{"trial_name": "pack-wheels__5f04c6c", "passed": ["test_installs", "test_metadata"], "failed": []}
+{"trial_name": "rename-fields__c48aeb2", "passed": ["test_new_names", "test_old_names_gone"], "failed": []}

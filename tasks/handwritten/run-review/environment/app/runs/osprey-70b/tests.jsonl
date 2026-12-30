@@ -1,0 +1,48 @@
+{"trial_name": "count-retries__9b9f018", "passed": ["test_number"], "failed": []}
+{"trial_name": "fix-locale__be9feb7", "passed": ["test_point", "test_unchanged"], "failed": []}
+{"trial_name": "fix-pagination__efa8d82", "passed": ["test_last_page", "test_other_sizes"], "failed": []}
+{"trial_name": "merge-ledgers__0ecd8f1", "passed": ["test_amounts"], "failed": ["test_file_there"]}
+{"trial_name": "pack-wheels__3d2bb9e", "passed": ["test_installs"], "failed": ["test_metadata"]}
+{"trial_name": "rename-fields__8f172cd", "passed": ["test_new_names", "test_old_names_gone"], "failed": []}
+{"trial_name": "render-table__52209b4", "passed": ["test_rows", "test_aligned"], "failed": []}
+{"trial_name": "restore-index__bba7cd5", "passed": ["test_every_file"], "failed": ["test_header"]}
+{"trial_name": "seal-envelopes__bc280b4", "passed": ["test_all_signed", "test_signatures"], "failed": []}
+{"trial_name": "split-archive__128de8c", "passed": ["test_size", "test_joined"], "failed": []}
+{"trial_name": "sync-clocks__da0d075", "passed": ["test_b", "test_c"], "failed": []}
+{"trial_name": "trace-leak__a24860b", "passed": [], "failed": ["test_line"]}
+{"trial_name": "count-retries__8b7be37", "passed": ["test_number"], "failed": []}
+{"trial_name": "fix-locale__d188cd8", "passed": ["test_point", "test_unchanged"], "failed": []}
+{"trial_name": "fix-pagination__f2c2062", "passed": ["test_last_page", "test_other_sizes"], "failed": []}
+{"trial_name": "merge-ledgers__c5fb513", "passed": ["test_amounts"], "failed": ["test_file_there"]}
+{"trial_name": "pack-wheels__95ce1c6", "passed": ["test_installs"], "failed": ["test_metadata"]}
+{"trial_name": "rename-fields__cf93462", "passed": ["test_new_names", "test_old_names_gone"], "failed": []}
+{"trial_name": "render-table__37d8f12", "passed": ["test_rows", "test_aligned"], "failed": []}
+{"trial_name": "restore-index__d0c0e1e", "passed": [], "failed": ["test_every_file", "test_header"]}
+{"trial_name": "seal-envelopes__dc06491", "passed": ["test_all_signed", "test_signatures"], "failed": []}
+{"trial_name": "split-archive__47e8e65", "passed": ["test_size", "test_joined"], "failed": []}
+{"trial_name": "sync-clocks__debfc99", "passed": ["test_b", "test_c"], "failed": []}
+{"trial_name": "trace-leak__c22e2c0", "passed": [], "failed": ["test_line"]}
+{"trial_name": "count-retries__51d7d33", "passed": ["test_number"], "failed": []}
+{"trial_name": "fix-locale__01ad9cc", "passed": [], "failed": ["test_point", "test_unchanged"]}
+{"trial_name": "fix-pagination__5614313", "passed": ["test_last_page", "test_other_sizes"], "failed": []}
+{"trial_name": "merge-ledgers__26ba3e4", "passed": ["test_amounts"], "failed": ["test_file_there"]}
+{"trial_name": "pack-wheels__b2ee1a4", "passed": ["test_installs"], "failed": ["test_metadata"]}
+{"trial_name": "rename-fields__9d4a740", "passed": ["test_new_names", "test_old_names_gone"], "failed": []}
+{"trial_name": "render-table__290f16b", "passed": ["test_rows", "test_aligned"], "failed": []}
+{"trial_name": "restore-index__2d04240", "passed": ["test_every_file"], "failed": ["test_header"]}
+{"trial_name": "seal-envelopes__d809a0d", "passed": ["test_all_signed", "test_signatures"], "failed": []}
+{"trial_name": "split-archive__7c98ea7", "passed": ["test_size", "test_joined"], "failed": []}
+{"trial_name": "sync-clocks__4cdfd36", "passed": ["test_b", "test_c"], "failed": []}
+{"trial_name": "trace-leak__ab7186f", "passed": [], "failed": ["test_line"]}
+{"trial_name": "count-retries__088b850", "passed": ["test_number"], "failed": []}
+{"trial_name": "fix-locale__365a83c", "passed": ["test_point", "test_unchanged"], "failed": []}
+{"trial_name": "fix-pagination__90a0a72", "passed": ["test_last_page", "test_other_sizes"], "failed": []}
+{"trial_name": "merge-ledgers__e684df0", "passed": ["test_amounts"], "failed": ["test_file_there"]}
+{"trial_name": "pack-wheels__f814ee9", "passed": ["test_installs"], "failed": ["test_metadata"]}
+{"trial_name": "rename-fields__aa219f2", "passed": ["test_new_names", "test_old_names_gone"], "failed": []}
+{"trial_name": "render-table__440198d", "passed": ["test_rows", "test_aligned"], "failed": []}
+{"trial_name": "restore-index__86d4260", "passed": ["test_every_file"], "failed": ["test_header"]}
+{"trial_name": "seal-envelopes__3eb1e75", "passed": ["test_all_signed", "test_signatures"], "failed": []}
+{"trial_name": "split-archive__0c4c4ce", "passed": ["test_size"], "failed": ["test_joined"]}
+{"trial_name": "sync-clocks__7929a54", "passed": [], "failed": ["test_b", "test_c"]}
+{"trial_name": "trace-leak__a19a2bb", "passed": [], "failed": ["test_line"]}

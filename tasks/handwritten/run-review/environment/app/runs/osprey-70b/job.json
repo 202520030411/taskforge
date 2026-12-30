@@ -1,0 +1,12 @@
+{
+ "job_name": "osprey-70b",
+ "started": "2026-11-19",
+ "agent": "terminus-2 2.0",
+ "model": "osprey-70b",
+ "n_attempts": 4,
+ "n_tasks": 12,
+ "agent_timeout_sec": 1800,
+ "timeout_multiplier": 2.0,
+ "override_cpus": 2,
+ "override_memory_mb": 4096
+}

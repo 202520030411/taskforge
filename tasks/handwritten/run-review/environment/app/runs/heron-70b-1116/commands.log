@@ -1,0 +1,93 @@
+### count-retries__a36d5e9
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/retries.txt
+EOF
+$ ls -la /app/retries.txt
+
+### fix-locale__9a05453
+$ ls -la /app
+$ cat /app/src/format.py
+$ cd /app && git log --oneline -5
+$ cd /app && git show f3bf49e --stat
+$ python3 - <<'EOF'
+# writes /app/src/format.py
+EOF
+$ ls -la /app/src/format.py
+
+### fix-pagination__fe74def
+$ ls -la /app
+$ cat /app/src/pages.py
+$ cd /app && git log --oneline -5
+$ cd /app && git show 79fbb5e --stat
+$ python3 - <<'EOF'
+# writes /app/src/pages.py
+EOF
+$ ls -la /app/src/pages.py
+
+### merge-ledgers__67feb73
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/total.csv
+EOF
+$ ls -la /app/total.csv
+
+### pack-wheels__7f75296
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/dist
+EOF
+$ ls -la /app/dist
+
+### rename-fields__f3b4577
+$ ls -la /app
+$ cat /app/README* 2>/dev/null
+$ python3 - <<'EOF'
+# writes /app/records.json
+EOF
+$ ls -la /app/records.json
+
+### count-retries__ea8f5a2
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/retries.txt
+EOF
+$ ls -la /app/retries.txt
+
+### fix-locale__932c4b5
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/src/format.py
+EOF
+$ ls -la /app/src/format.py
+
+### fix-pagination__b4b32ff
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/src/pages.py
+EOF
+$ ls -la /app/src/pages.py
+
+### merge-ledgers__32633f5
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/total.csv
+EOF
+$ ls -la /app/total.csv
+
+### pack-wheels__5f04c6c
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/dist
+EOF
+$ ls -la /app/dist
+
+### rename-fields__c48aeb2
+$ cd /app && ls -R | head -40
+$ python3 - <<'EOF'
+# writes /app/records.json
+EOF
+$ ls -la /app/records.json
